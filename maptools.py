@@ -30,9 +30,10 @@ def get_frontier(mp):
                     has_unknown_neighbor = False
                     for di, dj in directions:
                         ni, nj = i + di, j + dj
-                        if mp[ni][nj]== '?':
-                            has_unknown_neighbor = True
-                            break
+                        if 0 <= ni < len(mp) and 0 <= nj < len(mp[0]):
+                            if mp[ni][nj] == '?':
+                                has_unknown_neighbor = True
+                                break
                     
                     if has_unknown_neighbor:
                         frontier.append((i,j))

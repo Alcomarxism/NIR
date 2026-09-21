@@ -14,23 +14,24 @@ import metrics
 
 MAX_CONTEXT = 3
 
-class AgentComander():
+class AgentCommander():
     class Order(BaseModel):
         name: str = Field(description="Имя агента, которому отдается приказ")
         order: str = Field(description="Текст приказа (целевая точка или маршрут)")
 
     class AgentDecision(BaseModel):
         thought: str = Field(description="Мысли")
-        orders: List['AgentComander.Order'] = Field(
+        orders: List['AgentCommander.Order'] = Field(
             description="Список приказов ДЛЯ КАЖДОГО разведчика из отряда"
         )
     
-    def __init__(self,model,squad):
+    def __init__(self,model,max_context,temp,squad):
         self.squad=squad
-        self.parser = PydanticOutputParser(pydantic_object=AgentComander.AgentDecision)
+        self.max_comtext = max_context
+        self.parser = PydanticOutputParser(pydantic_object=AgentCommander.AgentDecision)
         self.llm = ChatOllama(
             model=model,
-            temperature=0.1,
+            temperature=temp,
             format="json",
         )
         self.prompt=PromptTemplate(
@@ -61,7 +62,7 @@ class AgentComander():
         )
         self.chat_history = InMemoryChatMessageHistory()
 
-    async def make_desigion(self):
+    async def make_decision(self):
         frontiers = maptools.get_frontier(self.squad.map)
         enemies = maptools.get_all_enemies(self.squad.map)
         map_dict={}
@@ -81,44 +82,54 @@ class AgentComander():
 
         Оцени динамику изменений и отдай приказ на следующий ход.
         """)
-        MAX_MESSAGES = MAX_CONTEXT * 2
+        MAX_MESSAGES = self.max_comtext * 2
         if len(self.chat_history.messages) > MAX_MESSAGES:
             self.chat_history.messages = self.chat_history.messages[-MAX_MESSAGES:]
         messages = [system_msg] + self.chat_history.messages + [current_human_msg]
-        response = await self.llm.ainvoke(messages)
+        while True:
+            try:
+                response = await self.llm.ainvoke(messages)
+                break
+            except Exception as e:
+                print(f"Ошибка при запросе к LLM: {e}")
         info = response.response_metadata.get("info", response.response_metadata)
         self.squad.metrics_collector.record_tokens(info)
         self.chat_history.add_message(current_human_msg)
         self.chat_history.add_message(response)
-        decision = await self.parser.ainvoke(response)
-        print(f"Мысли: {decision.thought}")
-        orders_map = {single.name: single.order for single in decision.orders}
-        for r in self.squad.agents:
-            if r.name in orders_map:
-                self.squad.orders[r.name] = orders_map[r.name]
+        try:
+            decision = await self.parser.ainvoke(response.content)
+            print(f"Мысли: {decision.thought}")
+            orders_map = {single.name: single.order for single in decision.orders}
+            for r in self.squad.agents:
+                if r.name in orders_map:
+                    self.squad.orders[r.name] = orders_map[r.name]
+            self.squad.metrics_collector.true_response += 1
+        except Exception as e:
+            print(f"Ошибка парсинга ответа: {e}")
+            self.squad.metrics_collector.false_response += 1
 
 class AgentSolder():
-    def __init__(self,model,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius):
+    def __init__(self,model,max_context,temp,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius):
         self.recognise_radius=recognise_radius
         self.view_radius=view_radius
         self.shoot_max_radius=shoot_max_radius
         self.agent_class=agent_class
         self.squad=squad
         self.sim=sim
+        self.max_context = max_context
         self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map)
         self.send_report = agenttools.create_send_report_tool(self,self.squad)
         self.shoot_enemy = agenttools.create_shoot_enemy_tool(self,self.squad,self.squad.sim,self.shoot_max_radius)
         self.llm = ChatOllama(
             model=model,
-            temperature=0.1,
+            temperature=temp,
         ).bind_tools([self.move_tool,self.send_report,self.shoot_enemy])
         self.prompt=prompt
-        self.last_feedback = "Старт"
         self.pos=pos
         self.name=name
         self.chat_history = InMemoryChatMessageHistory()
         
-    async def make_desigion(self):
+    async def make_decision(self):
         maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
         prompt_str = self.prompt.format()
         system_msg = SystemMessage(content=prompt_str)
@@ -129,32 +140,42 @@ class AgentSolder():
         - Враги в поле зрения: {json.dumps(maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius))}
         - Уровень опасности клеток: {json.dumps(maptools.find_dangerous_cells(self.squad.map, self.pos, self.view_radius))}
         - Текущий приказ от командира: {self.squad.orders.get(self.name, "Нет приказа")}
-        - Результат прошлого действия: {self.last_feedback}
 
         Оцени обстановку и выполни подходящее действие.""")
-        MAX_MESSAGES = MAX_CONTEXT * 3
+        MAX_MESSAGES = self.max_context * 3
         if len(self.chat_history.messages) > MAX_MESSAGES:
             self.chat_history.messages = self.chat_history.messages[-MAX_MESSAGES:]
 
         messages = [system_msg] + self.chat_history.messages + [current_human_msg]
-        response = await self.llm.ainvoke(messages)
+        while True:
+            try:
+                response = await self.llm.ainvoke(messages)
+                break
+            except Exception as e:
+                print(f"Ошибка при запросе к LLM: {e}")
         info = response.response_metadata.get("info", response.response_metadata)
         self.squad.metrics_collector.record_tokens(info)
         self.chat_history.add_message(current_human_msg)
         self.chat_history.add_message(response)
-        if response.tool_calls:
-            for tool_call in response.tool_calls:
-                if tool_call["name"] == "move_to_cell":
-                   tool_result = self.move_tool.invoke(tool_call["args"])
-                elif tool_call["name"] == "send_report": 
-                    tool_result = self.send_report.invoke(tool_call["args"])
-                elif tool_call["name"] == "shoot_enemy": 
-                    tool_result = self.shoot_enemy.invoke(tool_call["args"])
-                self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
+        try: 
+            if response.tool_calls:
+                for tool_call in response.tool_calls:
+                    if tool_call["name"] == "move_to_cell":
+                        tool_result = self.move_tool.invoke(tool_call["args"])
+                    elif tool_call["name"] == "send_report": 
+                        tool_result = self.send_report.invoke(tool_call["args"])
+                    elif tool_call["name"] == "shoot_enemy": 
+                        tool_result = self.shoot_enemy.invoke(tool_call["args"])
+                    self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
+            self.squad.metrics_collector.true_response += 1
+        except Exception as e:
+            print(f"Ошибка парсинга ответа: {e}")
+            self.squad.metrics_collector.false_response += 1
         maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
 
+
 class AgentRecon(AgentSolder):
-    def __init__(self,model,pos,name,squad,sim):
+    def __init__(self,model,max_context,temp,pos,name,squad,sim):
         prompt = PromptTemplate(
             template="""
             Ты - разведчик в лабиринте.
@@ -172,10 +193,10 @@ class AgentRecon(AgentSolder):
 
             """,
         )
-        super().__init__(model,pos,name,squad,sim,prompt,"Recon",3,1,1)
+        super().__init__(model,max_context,temp,pos,name,squad,sim,prompt,"Recon",3,1,1)
 
 class AgentAssault(AgentSolder):
-    def __init__(self,model,pos,name,squad,sim):
+    def __init__(self,model,max_context,temp,pos,name,squad,sim):
         prompt = PromptTemplate(
             template="""
             Ты - штурмовик в лабиринте.
@@ -190,4 +211,4 @@ class AgentAssault(AgentSolder):
             После устранения ты должен отправить отчет.
             """,
         )
-        super().__init__(model,pos,name,squad,sim,prompt,"Assault",1,1,3)
+        super().__init__(model,max_context,temp,pos,name,squad,sim,prompt,"Assault",1,1,3)

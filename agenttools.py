@@ -22,11 +22,16 @@ def create_move_tool(agent,squad,map):
 
 def create_send_report_tool(agent,squad):
     @tool
-    def send_report(report: str):
+    def send_report(report: str,is_completed: bool):
         """
         Инструмент для отправко отчета командиру
+        Принимает отчет в формате строки и булевый флаг, отвечающий за то, был ли выполене приказ
         """
         squad.reports[agent.name]=report
+        if is_completed:
+            squad.metrics_collector.true_orders += 1
+        else:
+            squad.metrics_collector.false_orders += 1
         return "Отчет отправлен"
     return send_report
 

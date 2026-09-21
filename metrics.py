@@ -1,19 +1,46 @@
 import csv
 import matplotlib.pyplot as plt
+import time
 
 class MetricsCollector:
-    def __init__(self, squad_name,start_alive_agents):
-        self.squad_name = squad_name
+    def __init__(self, squad):
+        self.squad = squad
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self.total_tokens = 0
         self.total_llm_calls = 0
         self.enemies_killed = 0
-        self.alive_agents = start_alive_agents
+        self.dead_agents = 0
         self.true_move = 0
         self.false_move = 0
+        self.num_steps = 0
         self.true_shoot = 0
         self.false_shoot = 0
+        self.num_steps = 0
+        self.true_orders = 0
+        self.false_orders = 0
+        self.total_steps_time = 0
+        self.start_time = 0
+        self.map_pr = 0
+        self.true_response = 0
+        self.false_response = 0
+
+    def updade_map_pr(self):
+        dsc = 0
+        for r in self.squad.map:
+            for ceil in r:
+                if ceil !='?':
+                    dsc +=1
+        self.map_pr = dsc/(len(self.squad.map)*len(self.squad.map))
+
+    def start_step(self):
+        self.start_time = time.perf_counter()
+    
+    def end_step(self):
+        end_time = time.perf_counter()
+        self.total_steps_time += end_time - self.start_time
+        self.updade_map_pr()
+        self.num_steps += 1
 
     def record_tokens(self, info):
         prompt_tokens = info.get("prompt_eval_count", 0)
@@ -22,18 +49,19 @@ class MetricsCollector:
         self.total_prompt_tokens += prompt_tokens
         self.total_completion_tokens += completion_tokens
         self.total_tokens += total_tokens
-        self.total_llm_calls += 1
+    
+    def get_text_metrics(self):
+        tm=[]
+        tm.append("Шаг моделирования: %i" % self.num_steps)
+        tm.append("Среднее время, затраченное на шаг моделирования: %.2f с"% (0 if self.num_steps==0 else self.total_steps_time/self.num_steps))
+        tm.append("Среднее количество токенов, затраченное на шаг:  %.2f" % (0 if self.num_steps==0 else self.total_tokens/self.num_steps))
+        tm.append("Процент корректно составленных ответов: %.2f%%" % (100 if self.true_response+self.false_response==0 else self.true_response/(self.true_response+self.false_response)*100))
+        tm.append("Процент корректных перемещений: %.2f%%" % (100 if self.true_move+self.false_move==0 else self.true_move/(self.true_move+self.false_move)*100))
+        tm.append("Процент корректных выстрелов: %.2f%%" % (100 if self.true_shoot+self.false_shoot==0 else self.true_shoot/(self.true_shoot+self.false_shoot)*100))
+        tm.append("Процент успешно выполненных приказов: %.2f%%" % (100 if self.true_orders+self.false_orders==0 else self.true_orders/(self.true_orders+self.false_orders)*100))
+        tm.append("Процент исследованной карты: %.2f%%" % (self.map_pr*100))
+        tm.append("Потеряно агентов: %i" % self.dead_agents)
+        tm.append("Противников ликвидировано: %i" % self.enemies_killed)
+        return tm
 
-    def get_metrics(self) -> dict:
-        return {
-            "avg_tokens_per_call": round(self.total_tokens / max(1, self.total_llm_calls), 2),
-            "tokens_per_kill": round(self.total_tokens / max(1, self.enemies_killed), 2),
-            "alive_agents": self.alive_agents,
-            "enemies_killed": self.enemies_killed,
-            "total_true_moves": self.true_move,
-            "total_false_moves": self.false_move,
-            "total_true_shoots": self.true_shoot,
-            "total_false_shoots": self.false_shoot,
-
-        }
 
