@@ -56,7 +56,6 @@ class Visualizator:
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
-        pos_blue = sim.squads['RED'].get_agents_pos()
         for cls,pos in sim.squads['RED'].get_agents_pos():
             class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "" 
             self.draw_agent(cell_size, pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
@@ -123,7 +122,7 @@ class Visualizator:
         self.draw_text_panel("RED Squad", sim.squads['RED'].get_logs(), offset_x=col2, offset_y=row0, title_color=COLOR_AGENT_RED)
         self.draw_text_panel("BLUE Squad", sim.squads['BLUE'].get_logs(), offset_x=col2, offset_y=row1, title_color=COLOR_AGENT_BLUE)
         self.draw_text_panel("Метрики RED",  sim.squads['RED'].metrics_collector.get_text_metrics(), offset_x=col3, offset_y=row0, title_color=COLOR_AGENT_RED)
-        self.draw_text_panel("МЕтрики BLUE", sim.squads['BLUE'].metrics_collector.get_text_metrics(), offset_x=col3, offset_y=row1, title_color=COLOR_AGENT_BLUE)
+        self.draw_text_panel("Метрики BLUE", sim.squads['BLUE'].metrics_collector.get_text_metrics(), offset_x=col3, offset_y=row1, title_color=COLOR_AGENT_BLUE)
         pygame.display.flip()
 
     async def run_async_visualization(self, sim):
@@ -133,5 +132,7 @@ class Visualizator:
                 if event.type == pygame.QUIT:
                     running = False
             self.render(sim)
+            if getattr(sim, "is_finished", False):
+                running = False
             await asyncio.sleep(0)
             self.clock.tick(60)

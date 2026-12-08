@@ -82,6 +82,7 @@ def update_map(sim,squad, agent, radius):
                                         squad.map[ag.pos[0]][ag.pos[1]]="ALLY"
                                     else:
                                         squad.map[ag.pos[0]][ag.pos[1]]="ENEMY"
+                                    squad.markers[(nr,nc)] = getattr(sim, "step_num", 0)
 
 
 
@@ -114,7 +115,9 @@ def find_dangerous_cells(mp,pos,radius):
                 dangerous[f"[{nr},{nc}]"]=dg
     return dangerous
 
-def bfs_path(map, start, target):
+def bfs_path(map, start, target, blocked=None):
+    if blocked is None:
+        blocked = set()
     if start == target:
         return []
 
@@ -140,6 +143,8 @@ def bfs_path(map, start, target):
             if not (0 <= nr < rows and 0 <= nc < cols):
                 continue
             if (nr, nc) in came_from:
+                continue
+            if (nr, nc) in blocked and (nr, nc) != (gr, gc):
                 continue
             cell = map[nr][nc]
             if (nr, nc) == (gr, gc) or cell in ("EMPTY", "ALLY","TARGET"):

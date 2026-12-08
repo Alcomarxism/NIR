@@ -43,7 +43,7 @@ class AgentCommander():
         self.prompt=PromptTemplate(
             template="""Ты - командир отряда. Твоя цель - найти цель TARGET и удерживать ее
             В твоем распоряжении 2 класса: Assault (штурмовик) и Recon (Разведчик)
-            Каждый агент может ходить ровно на одну клетку зат один ход.
+            Разведчик за один ход может пройти до двух клеток, штурмовик - ровно одну клетку.
 
             Используй разведчиков для исследования карты. В случае, если разведчик натыкается на противника, он отступает.
             Основными клетками для разведки являются границы разведанной карты (фронтир).
@@ -120,7 +120,7 @@ class AgentCommander():
             self.squad.metrics_collector.false_response += 1
 
 class AgentSolder():
-    def __init__(self,llm,max_context,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius,hp):
+    def __init__(self,llm,max_context,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius,hp,move_range):
         self.recognise_radius=recognise_radius
         self.view_radius=view_radius
         self.shoot_max_radius=shoot_max_radius
@@ -128,7 +128,8 @@ class AgentSolder():
         self.squad=squad
         self.sim=sim
         self.max_context = max_context
-        self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map)
+        self.move_range = move_range
+        self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map,self.move_range)
         self.send_report = agenttools.create_send_report_tool(self,self.squad)
         self.shoot_enemy = agenttools.create_shoot_enemy_tool(self,self.squad,self.squad.sim,self.shoot_max_radius)
         self.llm = llm.bind_tools([self.move_tool,self.send_report,self.shoot_enemy])
@@ -194,7 +195,7 @@ class AgentRecon(AgentSolder):
         prompt = PromptTemplate(
             template="""
             Ты - разведчик в лабиринте.
-            Ты можешь перемещаться только на соседние клетки (изменять x или y на ±1), используя доступный инструмент `move_to_cell`.
+            За один ход ты можешь переместиться на расстояние до двух клеток по манхэттенскому расстоянию (не сквозь стены), используя доступный инструмент `move_to_cell`.
 
             Твоя задача - выполнять приказы.
             После выполнения приказа ты отправляешь отчет используя `send_report`
@@ -208,7 +209,7 @@ class AgentRecon(AgentSolder):
 
             """,
         )
-        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Recon",3,1,1,4)
+        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Recon",3,1,1,4,2)
 
 class AgentAssault(AgentSolder):
     def __init__(self,llm,max_context,pos,name,squad,sim):
@@ -229,4 +230,4 @@ class AgentAssault(AgentSolder):
             После отступления ты должен отправить отчет.
             """,
         )
-        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Assault",1,1,3,4)
+        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Assault",1,1,3,4,1)

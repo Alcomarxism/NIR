@@ -11,6 +11,27 @@ class Squad():
         self.map = [['?' for _ in range(len(sim.map))] for _ in range(len(sim.map))]
         self.logs=[]
         self.reports={}
+        self.markers={}
+
+    def get_logs(self):
+            logs=[]
+            for ag in self.agents:
+                logs.append("Имя: "+ag.name)
+                logs.append("Позиция: "+str(ag.pos))
+                logs.append("Приказ: "+str(self.orders[ag.name]))
+                logs.append("HP:"+str(ag.hp))
+                logs.append("Отчет: "+self.reports[ag.name])
+                logs.append("")
+            logs+=self.logs
+            return logs
+
+    def expire_markers(self,step_num,max_age=2):
+        for pos in list(self.markers):
+            if step_num - self.markers[pos] > max_age:
+                r, c = pos
+                if self.map[r][c] in ("ENEMY", "ALLY"):
+                    self.map[r][c] = "EMPTY"
+                del self.markers[pos]
     
     def kill_agent(self,name):
         agent_to_remove = None
@@ -50,20 +71,9 @@ class SquadAI(Squad):
         self.reports={ag.name: "Нет отчета" for ag in self.agents}
         self.commander=agentsai.AgentCommander(llm,max_context,self)
 
-    def get_logs(self):
-        logs=[]
-        for ag in self.agents:
-            logs.append("Имя: "+ag.name)
-            logs.append("Позиция: "+str(ag.pos))
-            logs.append("Приказ: "+self.orders[ag.name])
-            logs.append("HP:"+str(ag.hp))
-            logs.append("Отчет: "+self.reports[ag.name])
-            logs.append("")
-        logs+=self.logs
-        return logs
-    
     async def step(self):
         self.metrics_collector.start_step()
+        self.expire_markers(getattr(self.sim, "step_num", 0))
         await self.commander.make_decision()    
         for a in  list(self.agents):
             await a.make_decision()  
@@ -77,21 +87,12 @@ class SquadAlg(Squad):
         assaults = {agentsalg.AgentAssault(assault_start_pos[i],squad_name+" Assault"+str(i),self,sim) for i in range(len(assault_start_pos))}
         self.agents= recoons | assaults
         self.orders={ag.name: [] for ag in self.agents}
+        self.reports={ag.name: "Нет отчета" for ag in self.agents}
         self.commander=agentsalg.AgentCommander(self)
-
-    def get_logs(self):
-        logs=[]
-        for ag in self.agents:
-            logs.append("Имя: "+ag.name)
-            logs.append("Позиция: "+str(ag.pos))
-            logs.append("Приказ: "+str(self.orders[ag.name]))
-
-            logs.append("")
-        logs+=self.logs
-        return logs
     
     async def step(self):
         self.metrics_collector.start_step()
+        self.expire_markers(getattr(self.sim, "step_num", 0))
         await self.commander.make_decision()    
         for a in  list(self.agents):
             await a.make_decision()  

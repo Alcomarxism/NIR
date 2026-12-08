@@ -36,18 +36,24 @@ class Simulation():
     def __init__(self):
         self.map = generate_field()
         self.map[7][7] = "TARGET"
+        self.step_num = 0
+        self.is_finished = False
         self.squads={
             "RED":squad.SquadAI(self,"RED", [(1,3),(3,1)], [(1,1),(3,3)],LLM_RED,MAX_CONTEXT_RED),
             "BLUE": squad.SquadAlg(self,"BLUE",[(13,11),(11,13)], [(13,13),(11,11)])
         }
     
     async def step(self,step_num):
+        self.step_num = step_num
         print(f"\n[Шаг {step_num}]")
         for sq in self.squads:
             await self.squads[sq].step()
 
     async def run_async_simulation(self):
-        for step_num in range(1, 50):  
-                await self.step(step_num)
+        try:
+            for step_num in range(1, 50):  
+                    await self.step(step_num)
+        finally:
+            self.is_finished = True
 
 

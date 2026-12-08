@@ -6,8 +6,16 @@ sim=simulation.Simulation()
 vis=visualization.Visualizator()
 
 async def main():
-    asyncio.create_task(sim.run_async_simulation())
-    await vis.run_async_visualization(sim)
+    sim_task = asyncio.create_task(sim.run_async_simulation())
+    try:
+        await vis.run_async_visualization(sim)
+    finally:
+        if not sim_task.done():
+            sim_task.cancel()
+        try:
+            await sim_task
+        except asyncio.CancelledError:
+            pass
 
 if __name__ == "__main__":
     asyncio.run(main())

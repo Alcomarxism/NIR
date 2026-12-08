@@ -1,16 +1,52 @@
 import maptools
 from langchain_core.tools import tool
+from collections import deque
 import random
 
-def create_move_tool(agent,squad,map):
+def can_reach(map,start,target,max_step,blocked=None):
+    if blocked is None:
+        blocked = set()
+    rows = len(map)
+    cols = len(map[0]) if rows > 0 else 0
+    tr, tc = target
+    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] == 0):
+        return False
+    queue = deque([(start, 0)])
+    visited = {start}
+    while queue:
+        (r, c), dist = queue.popleft()
+        if (r, c) == target:
+            return True
+        if dist >= max_step:
+            continue
+        for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nr, nc = r + dr, c + dc
+            if (nr, nc) in visited:
+                continue
+            if (nr, nc) in blocked:
+                continue
+            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] == 0:
+                visited.add((nr, nc))
+                queue.append(((nr, nc), dist + 1))
+    return False
+
+def create_move_tool(agent,squad,map,max_step=1):
     @tool
     def move_to_cell(x: int, y: int) -> str:
         """
-        Инструмент для перемещения разведчика на смежную клетку лабиринта.
+        Инструмент для перемещения агента по лабиринту.
         Принимает целевые координаты x и y.
+        За один вызов агент может пройти не более разрешённого ему числа клеток, не сквозь стены.
         Возвращает результат попытки перемещения (feedback).
         """
-        if 0 <= x < len(map) and 0 <= y < len(map) and map[x][y] == 0 and abs(x-agent.pos[0])+abs(y-agent.pos[1])<=1:
+        occupied_cells = set()
+        sim = getattr(agent, "sim", None)
+        squads = sim.squads.values() if sim is not None else [squad]
+        for sq in squads:
+            for ag in sq.agents:
+                if ag is not agent:
+                    occupied_cells.add(ag.pos)
+        if (x, y) != agent.pos and (x, y) not in occupied_cells and can_reach(map,agent.pos,(x,y),max_step,occupied_cells):
             agent.pos=(x,y)
             squad.metrics_collector.true_move += 1
             return "Успешный шаг."
@@ -44,6 +80,15 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         Возвращает результат устранения (feedback).
         """
         enemy_pos=(x,y)
+        rows = len(simulation.map)
+        cols = len(simulation.map[0]) if rows > 0 else 0
+        if not (0 <= x < rows and 0 <= y < cols):
+            squad.metrics_collector.false_shoot += 1
+            return "Промах: цель за пределами карты"
+        dist = abs(agent.pos[0]-x)+abs(agent.pos[1]-y)
+        if maxdist <= 0 or dist > maxdist:
+            squad.metrics_collector.false_shoot += 1
+            return "Промах: цель вне радиуса стрельбы"
         if not maptools.has_line_of_sight(simulation.map,agent.pos[0],agent.pos[1],x,y):
             squad.metrics_collector.false_shoot += 1
             return "Промах: нет линии видимости"
@@ -62,8 +107,7 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         if target_agent is None:
             squad.metrics_collector.false_shoot += 1
             return "Промах: противник не найден"
-        dist = abs(agent.pos[0]-x)+abs(agent.pos[1]-y)
-        prob = 1+1/maxdist-dist/maxdist
+        prob = max(0.0, min(1.0, 1+1/maxdist-dist/maxdist))
         if random.random() < prob:
             squad.metrics_collector.true_shoot += 1
             if target_squad.kill_agent(target_agent.name):

@@ -1,5 +1,3 @@
-import csv
-import matplotlib.pyplot as plt
 import time
 
 class MetricsCollector:
@@ -16,7 +14,6 @@ class MetricsCollector:
         self.num_steps = 0
         self.true_shoot = 0
         self.false_shoot = 0
-        self.num_steps = 0
         self.true_orders = 0
         self.false_orders = 0
         self.total_steps_time = 0
@@ -25,7 +22,7 @@ class MetricsCollector:
         self.true_response = 0
         self.false_response = 0
 
-    def updade_map_pr(self):
+    def update_map_pr(self):
         dsc = 0
         for r in self.squad.map:
             for ceil in r:
@@ -39,7 +36,7 @@ class MetricsCollector:
     def end_step(self):
         end_time = time.perf_counter()
         self.total_steps_time += end_time - self.start_time
-        self.updade_map_pr()
+        self.update_map_pr()
         self.num_steps += 1
 
     def record_tokens(self, info):
@@ -55,10 +52,10 @@ class MetricsCollector:
         tm.append("Шаг моделирования: %i" % self.num_steps)
         tm.append("Среднее время, затраченное на шаг моделирования: %.2f с"% (0 if self.num_steps==0 else self.total_steps_time/self.num_steps))
         tm.append("Среднее количество токенов, затраченное на шаг:  %.2f" % (0 if self.num_steps==0 else self.total_tokens/self.num_steps))
-        tm.append("Процент корректно составленных ответов: %.2f%%" % (100 if self.true_response+self.false_response==0 else self.true_response/(self.true_response+self.false_response)*100))
-        tm.append("Процент корректных перемещений: %.2f%%" % (100 if self.true_move+self.false_move==0 else self.true_move/(self.true_move+self.false_move)*100))
-        tm.append("Процент корректных выстрелов: %.2f%%" % (100 if self.true_shoot+self.false_shoot==0 else self.true_shoot/(self.true_shoot+self.false_shoot)*100))
-        tm.append("Процент успешно выполненных приказов: %.2f%%" % (100 if self.true_orders+self.false_orders==0 else self.true_orders/(self.true_orders+self.false_orders)*100))
+        tm.append("Процент корректно составленных ответов: %.2f%%" % (0 if self.true_response+self.false_response==0 else self.true_response/(self.true_response+self.false_response)*100))
+        tm.append("Процент корректных перемещений: %.2f%%" % (0 if self.true_move+self.false_move==0 else self.true_move/(self.true_move+self.false_move)*100))
+        tm.append("Процент корректных выстрелов: %.2f%%" % (0 if self.true_shoot+self.false_shoot==0 else self.true_shoot/(self.true_shoot+self.false_shoot)*100))
+        tm.append("Процент успешно выполненных приказов: %.2f%%" % (0 if self.true_orders+self.false_orders==0 else self.true_orders/(self.true_orders+self.false_orders)*100))
         tm.append("Процент исследованной карты: %.2f%%" % (self.map_pr*100))
         tm.append("Потеряно агентов: %i" % self.dead_agents)
         tm.append("Противников ликвидировано: %i" % self.enemies_killed)
