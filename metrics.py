@@ -43,8 +43,8 @@ class MetricsCollector:
         self.num_steps += 1
 
     def record_tokens(self, info):
-        prompt_tokens = info.get("prompt_eval_count", 0)
-        completion_tokens = info.get("eval_count", 0)
+        prompt_tokens = info.get("prompt_eval_count", info.get("input_tokens", 0))
+        completion_tokens = info.get("eval_count", info.get("output_tokens", 0))
         total_tokens = prompt_tokens + completion_tokens 
         self.total_prompt_tokens += prompt_tokens
         self.total_completion_tokens += completion_tokens

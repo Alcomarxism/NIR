@@ -1,11 +1,16 @@
+import os
 import squad
+from langchain_ollama import ChatOllama
+from langchain_google_genai import ChatGoogleGenerativeAI
 
-MODEL_RED = "gemma4:31b-cloud"
+API_KEY = os.environ.get("GOOGLE_API_KEY", "")
+
+LLM_RED = LLM_BLUE = ChatGoogleGenerativeAI(
+            model="gemini-3.5-flash-lite",
+            api_key=API_KEY,
+        )
 MAX_CONTEXT_RED = 2         
-TEMP_RED = 1
-MODEL_BLUE = "gemma4:31b-cloud"
 MAX_CONTEXT_BLUE = 3
-TEMP_BLUE = 1
 
 def generate_field():
     field = [
@@ -30,9 +35,10 @@ def generate_field():
 class Simulation():
     def __init__(self):
         self.map = generate_field()
+        self.map[7][7] = "TARGET"
         self.squads={
-            "RED":squad.Squad(MODEL_RED,MAX_CONTEXT_RED,TEMP_RED,self,"RED", recons_start_pos=[(1,3),(3,1)], assault_start_pos=[(1,1),(3,3)]),
-            "BLUE": squad.Squad(MODEL_BLUE,MAX_CONTEXT_BLUE,TEMP_BLUE,self,"BLUE",recons_start_pos=[(13,11),(11,13)], assault_start_pos=[(13,13),(11,11)])
+            "RED":squad.SquadAI(self,"RED", [(1,3),(3,1)], [(1,1),(3,3)],LLM_RED,MAX_CONTEXT_RED),
+            "BLUE": squad.SquadAlg(self,"BLUE",[(13,11),(11,13)], [(13,13),(11,11)])
         }
     
     async def step(self,step_num):

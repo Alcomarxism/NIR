@@ -5,14 +5,24 @@ from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage, AI
 from langchain_core.tools import tool
 from typing import Literal
 from pydantic import BaseModel, Field
-from langchain_ollama import ChatOllama
 import json
 from typing import List, Literal, Tuple
 import maptools
 import agenttools
 import metrics
 
-MAX_CONTEXT = 3
+def extract_text_content(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+        return "\n".join(parts).strip()
+    return str(content)
 
 class AgentCommander():
     class Order(BaseModel):
@@ -25,17 +35,13 @@ class AgentCommander():
             description="Список приказов ДЛЯ КАЖДОГО разведчика из отряда"
         )
     
-    def __init__(self,model,max_context,temp,squad):
+    def __init__(self,llm,max_context,squad):
         self.squad=squad
         self.max_comtext = max_context
         self.parser = PydanticOutputParser(pydantic_object=AgentCommander.AgentDecision)
-        self.llm = ChatOllama(
-            model=model,
-            temperature=temp,
-            format="json",
-        )
+        self.llm = llm
         self.prompt=PromptTemplate(
-            template="""Ты - командир отряда. Твоя цель - найти и уничтожить отряд противника.
+            template="""Ты - командир отряда. Твоя цель - найти цель TARGET и удерживать ее
             В твоем распоряжении 2 класса: Assault (штурмовик) и Recon (Разведчик)
             Каждый агент может ходить ровно на одну клетку зат один ход.
 
@@ -65,6 +71,7 @@ class AgentCommander():
     async def make_decision(self):
         frontiers = maptools.get_frontier(self.squad.map)
         enemies = maptools.get_all_enemies(self.squad.map)
+        target = maptools.get_target(self.squad.map)
         map_dict={}
         for i in range(len(self.squad.map)):
             for j in range(len(self.squad.map)):
@@ -79,25 +86,29 @@ class AgentCommander():
         - Найденные противники: {json.dumps(enemies)}
         - Отданные агентам приказы: {json.dumps(self.squad.orders)}
         - Отчеты от агентов: {json.dumps(self.squad.reports)}
-
+        - Цель: {json.dumps("Не найдена" if target is None else target)}
         Оцени динамику изменений и отдай приказ на следующий ход.
         """)
         MAX_MESSAGES = self.max_comtext * 2
         if len(self.chat_history.messages) > MAX_MESSAGES:
             self.chat_history.messages = self.chat_history.messages[-MAX_MESSAGES:]
         messages = [system_msg] + self.chat_history.messages + [current_human_msg]
-        while True:
+        response = None
+        for attempt in range(3):
             try:
                 response = await self.llm.ainvoke(messages)
                 break
             except Exception as e:
-                print(f"Ошибка при запросе к LLM: {e}")
-        info = response.response_metadata.get("info", response.response_metadata)
+                print(f"Ошибка при запросе к LLM (попытка {attempt+1}): {e}")
+        if response is None:
+            return
+        info = getattr(response, "usage_metadata", None) or response.response_metadata.get("info", response.response_metadata)
         self.squad.metrics_collector.record_tokens(info)
         self.chat_history.add_message(current_human_msg)
         self.chat_history.add_message(response)
         try:
-            decision = await self.parser.ainvoke(response.content)
+            raw_text = extract_text_content(response.content)
+            decision = await self.parser.ainvoke(raw_text)
             print(f"Мысли: {decision.thought}")
             orders_map = {single.name: single.order for single in decision.orders}
             for r in self.squad.agents:
@@ -109,7 +120,7 @@ class AgentCommander():
             self.squad.metrics_collector.false_response += 1
 
 class AgentSolder():
-    def __init__(self,model,max_context,temp,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius):
+    def __init__(self,llm,max_context,pos,name,squad,sim,prompt,agent_class,recognise_radius,view_radius,shoot_max_radius,hp):
         self.recognise_radius=recognise_radius
         self.view_radius=view_radius
         self.shoot_max_radius=shoot_max_radius
@@ -120,13 +131,11 @@ class AgentSolder():
         self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map)
         self.send_report = agenttools.create_send_report_tool(self,self.squad)
         self.shoot_enemy = agenttools.create_shoot_enemy_tool(self,self.squad,self.squad.sim,self.shoot_max_radius)
-        self.llm = ChatOllama(
-            model=model,
-            temperature=temp,
-        ).bind_tools([self.move_tool,self.send_report,self.shoot_enemy])
+        self.llm = llm.bind_tools([self.move_tool,self.send_report,self.shoot_enemy])
         self.prompt=prompt
         self.pos=pos
         self.name=name
+        self.hp = hp
         self.chat_history = InMemoryChatMessageHistory()
         
     async def make_decision(self):
@@ -140,32 +149,38 @@ class AgentSolder():
         - Враги в поле зрения: {json.dumps(maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius))}
         - Уровень опасности клеток: {json.dumps(maptools.find_dangerous_cells(self.squad.map, self.pos, self.view_radius))}
         - Текущий приказ от командира: {self.squad.orders.get(self.name, "Нет приказа")}
-
+        - HP: {self.hp}
         Оцени обстановку и выполни подходящее действие.""")
         MAX_MESSAGES = self.max_context * 3
         if len(self.chat_history.messages) > MAX_MESSAGES:
             self.chat_history.messages = self.chat_history.messages[-MAX_MESSAGES:]
 
         messages = [system_msg] + self.chat_history.messages + [current_human_msg]
-        while True:
+        response = None
+        for attempt in range(3):
             try:
                 response = await self.llm.ainvoke(messages)
                 break
             except Exception as e:
-                print(f"Ошибка при запросе к LLM: {e}")
-        info = response.response_metadata.get("info", response.response_metadata)
+                print(f"Ошибка при запросе к LLM (попытка {attempt+1}): {e}")
+        if response is None:
+            return
+        info = getattr(response, "usage_metadata", None) or response.response_metadata.get("info", response.response_metadata)
         self.squad.metrics_collector.record_tokens(info)
         self.chat_history.add_message(current_human_msg)
         self.chat_history.add_message(response)
         try: 
             if response.tool_calls:
                 for tool_call in response.tool_calls:
+                    tool_result = None
                     if tool_call["name"] == "move_to_cell":
                         tool_result = self.move_tool.invoke(tool_call["args"])
                     elif tool_call["name"] == "send_report": 
                         tool_result = self.send_report.invoke(tool_call["args"])
                     elif tool_call["name"] == "shoot_enemy": 
                         tool_result = self.shoot_enemy.invoke(tool_call["args"])
+                    if tool_result is None:
+                        tool_result = f"Неизвестный инструмент: {tool_call['name']}"
                     self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
             self.squad.metrics_collector.true_response += 1
         except Exception as e:
@@ -175,7 +190,7 @@ class AgentSolder():
 
 
 class AgentRecon(AgentSolder):
-    def __init__(self,model,max_context,temp,pos,name,squad,sim):
+    def __init__(self,llm,max_context,pos,name,squad,sim):
         prompt = PromptTemplate(
             template="""
             Ты - разведчик в лабиринте.
@@ -193,10 +208,10 @@ class AgentRecon(AgentSolder):
 
             """,
         )
-        super().__init__(model,max_context,temp,pos,name,squad,sim,prompt,"Recon",3,1,1)
+        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Recon",3,1,1,4)
 
 class AgentAssault(AgentSolder):
-    def __init__(self,model,max_context,temp,pos,name,squad,sim):
+    def __init__(self,llm,max_context,pos,name,squad,sim):
         prompt = PromptTemplate(
             template="""
             Ты - штурмовик в лабиринте.
@@ -209,6 +224,9 @@ class AgentAssault(AgentSolder):
             Если ты натыкаешся на вражеского агента (ENEMY), твоя задача - устранить его, используя `shoot_enemy`.
             Твой максимальный радиус стрельбы - три клетки по прямой.
             После устранения ты должен отправить отчет.
+
+            В случае, если твой HP 2 или менее, твоя задача отступить на безопасную клетку и ожидать там.
+            После отступления ты должен отправить отчет.
             """,
         )
-        super().__init__(model,max_context,temp,pos,name,squad,sim,prompt,"Assault",1,1,3)
+        super().__init__(llm,max_context,pos,name,squad,sim,prompt,"Assault",1,1,3,4)

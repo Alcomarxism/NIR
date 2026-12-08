@@ -44,25 +44,33 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         Возвращает результат устранения (feedback).
         """
         enemy_pos=(x,y)
-        fb = ""
-        if maptools.has_line_of_sight(simulation.map,agent.pos[0],agent.pos[1],x,y):
-            for sq in simulation.squads:
-                for ag in simulation.squads[sq].agents:
-                    if ag.pos==enemy_pos:
-                        dist = abs(agent.pos[0]-x)+abs(agent.pos[1]-y)
-                        prob = 1+1/maxdist-dist/maxdist
-                        if random.random() < prob:
-                            simulation.squads[sq].kill_agent(ag.name)
-                            squad.metrics_collector.enemies_killed += 1
-                            fb = "Вражеский агент устранен"
-                        else:
-                            fb = "Промах"
-                        break
-        if fb == "":
-            fb = "Промах"
+        if not maptools.has_line_of_sight(simulation.map,agent.pos[0],agent.pos[1],x,y):
             squad.metrics_collector.false_shoot += 1
-        else:
+            return "Промах: нет линии видимости"
+        target_agent = None
+        target_squad = None
+        for sq in simulation.squads:
+            if sq == squad.squad_name:
+                continue
+            for ag in simulation.squads[sq].agents:
+                if ag.pos==enemy_pos:
+                    target_agent = ag
+                    target_squad = simulation.squads[sq]
+                    break
+            if target_agent is not None:
+                break
+        if target_agent is None:
+            squad.metrics_collector.false_shoot += 1
+            return "Промах: противник не найден"
+        dist = abs(agent.pos[0]-x)+abs(agent.pos[1]-y)
+        prob = 1+1/maxdist-dist/maxdist
+        if random.random() < prob:
             squad.metrics_collector.true_shoot += 1
-        return fb 
+            if target_squad.kill_agent(target_agent.name):
+                squad.metrics_collector.enemies_killed += 1
+                return "Вражеский агент устранен"
+            return "Попал"
+        squad.metrics_collector.false_shoot += 1
+        return "Промах"
 
     return shoot_enemy

@@ -7,6 +7,7 @@ COLOR_EMPTY = (230, 230, 230)
 COLOR_WALL = (70, 70, 70)
 COLOR_AGENT_RED = (255, 0, 0)
 COLOR_AGENT_BLUE = (0, 0, 255)
+COLOR_TARGET = (0,255,0)
 COLOR_GRID = (180, 180, 180)
 COLOR_FRONTIER = (255, 0, 0)
 COLOR_TEXT_BG = (20, 20, 20)
@@ -50,18 +51,20 @@ class Visualizator:
                 cell_type = sim.map[r][c]
                 if cell_type == 1:
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
+                elif cell_type == "TARGET":
+                    pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
-        for sq in sim.squads:
-            for ag in sim.squads[sq].agents:
-                class_label = "R" if ag.agent_class == "Recon" else "A" if ag.agent_class == "Assault" else "" 
-                if sq == "RED":
-                    self.draw_agent(cell_size, ag.pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
-                elif sq == "BLUE":
-                    self.draw_agent(cell_size, ag.pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
+        pos_blue = sim.squads['RED'].get_agents_pos()
+        for cls,pos in sim.squads['RED'].get_agents_pos():
+            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "" 
+            self.draw_agent(cell_size, pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
+        for cls,pos in sim.squads['BLUE'].get_agents_pos():
+            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "" 
+            self.draw_agent(cell_size, pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
-    def draw_memory(self, memory, offset_x=0, offset_y=0):
+    def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE):
         cell_size = self.field_width / len(memory)
         for r in range(len(memory)):
             for c in range(len(memory)):
@@ -71,12 +74,14 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_FOG, rect)
                 elif cell_type == "WALL":
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
+                elif cell_type == "TARGET":
+                    pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 elif cell_type == "ENEMY":
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
-                    self.draw_agent(cell_size, (r, c), COLOR_AGENT_RED, offset_x, offset_y)
+                    self.draw_agent(cell_size, (r, c), enemy_color, offset_x, offset_y)
                 elif cell_type == "ALLY":
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
-                    self.draw_agent(cell_size, (r, c), COLOR_AGENT_BLUE, offset_x, offset_y)
+                    self.draw_agent(cell_size, (r, c), ally_color, offset_x, offset_y)
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
@@ -113,8 +118,8 @@ class Visualizator:
         row0 = 0
         row1 = self.field_height + self.padding
         self.draw_field(sim, offset_x=col0, offset_y=row0)
-        self.draw_memory(sim.squads['RED'].map, offset_x=col1, offset_y=row0)
-        self.draw_memory(sim.squads['BLUE'].map, offset_x=col0, offset_y=row1)
+        self.draw_memory(sim.squads['RED'].map, offset_x=col1, offset_y=row0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE)
+        self.draw_memory(sim.squads['BLUE'].map, offset_x=col0, offset_y=row1, ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED)
         self.draw_text_panel("RED Squad", sim.squads['RED'].get_logs(), offset_x=col2, offset_y=row0, title_color=COLOR_AGENT_RED)
         self.draw_text_panel("BLUE Squad", sim.squads['BLUE'].get_logs(), offset_x=col2, offset_y=row1, title_color=COLOR_AGENT_BLUE)
         self.draw_text_panel("Метрики RED",  sim.squads['RED'].metrics_collector.get_text_metrics(), offset_x=col3, offset_y=row0, title_color=COLOR_AGENT_RED)
