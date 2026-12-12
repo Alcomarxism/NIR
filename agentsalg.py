@@ -170,3 +170,89 @@ class AgentAssault(AgentSolder):
         else:
             self.follow_order()
         self.squad.metrics_collector.true_response += 1
+
+
+class AgentMedic(AgentSolder):
+    def __init__(self,pos,name,squad,sim):
+        self.recognise_radius=1
+        self.view_radius=1
+        self.shoot_max_radius=0
+        self.agent_class="Medic"
+        self.squad=squad
+        self.sim=sim
+        self.pos=pos
+        self.name=name
+        self.hp = 4
+        self.retreated = False
+        self.blocked_steps = 0
+        self.move_range = 1
+        self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map,self.move_range)
+        self.send_report = agenttools.create_send_report_tool(self,self.squad)
+        self.heal_agent_tool = agenttools.create_heal_agent_tool(self,self.squad)
+
+    def report(self,text,is_completed):
+        self.send_report.invoke({"report": text, "is_completed": is_completed})
+
+    def follow_order(self):
+        if len(self.squad.orders[self.name])==0:
+            return
+        for _ in range(self.move_range):
+            order = self.squad.orders[self.name]
+            if len(order)==0:
+                break
+            goal = order[-1]
+            nr, nc = order[0]
+            result = self.move_tool.invoke({"x": nr, "y": nc})
+            if result != "Успешный шаг.":
+                occupied = {a.pos for a in self.squad.agents if a is not self}
+                new_order = maptools.bfs_path(self.squad.map, self.pos, goal, occupied)
+                if new_order:
+                    self.squad.orders[self.name] = new_order
+                else:
+                    self.blocked_steps += 1
+                    if self.blocked_steps >= 3:
+                        self.report("Приказ невыполним: путь заблокирован", False)
+                        self.squad.orders[self.name] = []
+                return
+            self.blocked_steps = 0
+            self.squad.orders[self.name] = order[1:]
+        if len(self.squad.orders[self.name])==0:
+            self.report("Приказ выполнен", True)
+
+    def get_safest_neighbor(self):
+        danger_map = maptools.find_dangerous_cells(self.squad.map, self.pos, self.view_radius)
+        r, c = self.pos
+        candidates = []
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = r + dr, c + dc
+            key = f"[{nr},{nc}]"
+            if key not in danger_map:
+                continue
+            if self.squad.map[nr][nc] == "ENEMY":
+                continue
+            candidates.append((danger_map[key], (nr, nc)))
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1]
+
+    async def make_decision(self):
+        await asyncio.sleep(0)
+        maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
+        # лечим раненого союзника рядом
+        healed = False
+        for ag in self.squad.agents:
+            if ag is not self and ag.hp < 4:
+                dist = abs(ag.pos[0] - self.pos[0]) + abs(ag.pos[1] - self.pos[1])
+                if dist <= 1:
+                    result = self.heal_agent_tool.invoke({"x": ag.pos[0], "y": ag.pos[1]})
+                    self.report("Лечение союзника: "+result, False)
+                    healed = True
+                    break
+        if healed:
+            self.squad.orders[self.name] = []
+            self.squad.metrics_collector.true_response += 1
+            return
+        # иначе выполняем приказ
+        self.follow_order()
+        self.squad.metrics_collector.true_response += 1

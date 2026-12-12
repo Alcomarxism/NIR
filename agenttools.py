@@ -71,6 +71,59 @@ def create_send_report_tool(agent,squad):
         return "Отчет отправлен"
     return send_report
 
+def create_heal_agent_tool(agent,squad):
+    @tool
+    def heal_agent(x: int, y: int) -> str:
+        """
+        Инструмент для лечения другого агента своего отряда.
+        Принимает целевые координаты x и y.
+        Лечит на 1 HP на расстоянии не более 1 клетки.
+        """
+        target_pos = (x, y)
+        sim = getattr(agent, "sim", None)
+        squads = sim.squads.values() if sim is not None else [squad]
+        target_agent = None
+        for sq in squads:
+            for ag in sq.agents:
+                if ag is not agent and ag.pos == target_pos:
+                    target_agent = ag
+                    break
+            if target_agent is not None:
+                break
+
+        if target_agent is None:
+            squad.metrics_collector.false_heal += 1
+            return "Агент для лечения не найден на указанных координатах"
+
+        dist = abs(agent.pos[0] - x) + abs(agent.pos[1] - y)
+        if dist > 1:
+            squad.metrics_collector.false_heal += 1
+            return "Цель слишком далеко: лечение возможно только на расстоянии 1 клетки"
+
+        max_hp = 4
+        if target_agent.hp >= max_hp:
+            squad.metrics_collector.false_heal += 1
+            return f"У агента {target_agent.name} уже полное HP ({target_agent.hp})"
+
+        target_agent.hp += 1
+        squad.metrics_collector.true_heal += 1
+        return f"Агент {target_agent.name} исцелен. HP: {target_agent.hp}/{max_hp}"
+
+    return heal_agent
+
+def create_give_order_tool(commander,squad):
+    @tool
+    def give_order(name: str, order: str) -> str:
+        """
+        Инструмент для выдачи приказа агенту.
+        Принимает имя агента и текст приказа (целевая точка или маршрут).
+        """
+        if name not in squad.orders:
+            return f"Агент {name} не найден в отряде."
+        squad.orders[name] = order
+        return f"Приказ для {name} отдан: {order}"
+    return give_order
+
 def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
     @tool
     def shoot_enemy(x: int, y: int) -> str:

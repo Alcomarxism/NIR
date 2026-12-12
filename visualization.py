@@ -57,14 +57,15 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
         for cls,pos in sim.squads['RED'].get_agents_pos():
-            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "" 
+            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "" 
             self.draw_agent(cell_size, pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
         for cls,pos in sim.squads['BLUE'].get_agents_pos():
-            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "" 
+            class_label = "R" if cls== "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "" 
             self.draw_agent(cell_size, pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
-    def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE):
+    def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE, medic_positions=None):
         cell_size = self.field_width / len(memory)
+        medic_positions = medic_positions or set()
         for r in range(len(memory)):
             for c in range(len(memory)):
                 rect = pygame.Rect(offset_x + c * cell_size, offset_y + r * cell_size, cell_size, cell_size)
@@ -80,7 +81,8 @@ class Visualizator:
                     self.draw_agent(cell_size, (r, c), enemy_color, offset_x, offset_y)
                 elif cell_type == "ALLY":
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
-                    self.draw_agent(cell_size, (r, c), ally_color, offset_x, offset_y)
+                    label = "М" if (r, c) in medic_positions else ""
+                    self.draw_agent(cell_size, (r, c), ally_color, offset_x, offset_y, label)
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
@@ -117,8 +119,10 @@ class Visualizator:
         row0 = 0
         row1 = self.field_height + self.padding
         self.draw_field(sim, offset_x=col0, offset_y=row0)
-        self.draw_memory(sim.squads['RED'].map, offset_x=col1, offset_y=row0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE)
-        self.draw_memory(sim.squads['BLUE'].map, offset_x=col0, offset_y=row1, ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED)
+        red_medics = {ag.pos for ag in sim.squads['RED'].agents if ag.agent_class == "Medic"}
+        blue_medics = {ag.pos for ag in sim.squads['BLUE'].agents if ag.agent_class == "Medic"}
+        self.draw_memory(sim.squads['RED'].map, offset_x=col1, offset_y=row0, ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE, medic_positions=red_medics)
+        self.draw_memory(sim.squads['BLUE'].map, offset_x=col0, offset_y=row1, ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED, medic_positions=blue_medics)
         self.draw_text_panel("RED Squad", sim.squads['RED'].get_logs(), offset_x=col2, offset_y=row0, title_color=COLOR_AGENT_RED)
         self.draw_text_panel("BLUE Squad", sim.squads['BLUE'].get_logs(), offset_x=col2, offset_y=row1, title_color=COLOR_AGENT_BLUE)
         self.draw_text_panel("Метрики RED",  sim.squads['RED'].metrics_collector.get_text_metrics(), offset_x=col3, offset_y=row0, title_color=COLOR_AGENT_RED)

@@ -16,6 +16,8 @@ class MetricsCollector:
         self.false_shoot = 0
         self.true_orders = 0
         self.false_orders = 0
+        self.true_heal = 0
+        self.false_heal = 0
         self.total_steps_time = 0
         self.start_time = 0
         self.map_pr = 0
@@ -56,6 +58,7 @@ class MetricsCollector:
         tm.append("Процент корректных перемещений: %.2f%%" % (0 if self.true_move+self.false_move==0 else self.true_move/(self.true_move+self.false_move)*100))
         tm.append("Процент корректных выстрелов: %.2f%%" % (0 if self.true_shoot+self.false_shoot==0 else self.true_shoot/(self.true_shoot+self.false_shoot)*100))
         tm.append("Процент успешно выполненных приказов: %.2f%%" % (0 if self.true_orders+self.false_orders==0 else self.true_orders/(self.true_orders+self.false_orders)*100))
+        tm.append("Процент успешного лечения: %.2f%%" % (0 if self.true_heal+self.false_heal==0 else self.true_heal/(self.true_heal+self.false_heal)*100))
         tm.append("Процент исследованной карты: %.2f%%" % (self.map_pr*100))
         tm.append("Потеряно агентов: %i" % self.dead_agents)
         tm.append("Противников ликвидировано: %i" % self.enemies_killed)

@@ -39,8 +39,8 @@ class Simulation():
         self.step_num = 0
         self.is_finished = False
         self.squads={
-            "RED":squad.SquadAI(self,"RED", [(1,3),(3,1)], [(1,1),(3,3)],LLM_RED,MAX_CONTEXT_RED),
-            "BLUE": squad.SquadAlg(self,"BLUE",[(13,11),(11,13)], [(13,13),(11,11)])
+            "RED":squad.SquadAI(self,"RED", [(1,3),(3,1)], [(1,1),(3,3)], [(2,1)],LLM_RED,MAX_CONTEXT_RED),
+            "BLUE": squad.SquadAlg(self,"BLUE",[(13,11),(11,13)], [(13,13),(11,11)], [(12,13)])
         }
     
     async def step(self,step_num):
