@@ -42,6 +42,8 @@ class MetricsCollector:
         self.num_steps += 1
 
     def record_tokens(self, info):
+        if not isinstance(info, dict):
+            info = {}
         prompt_tokens = info.get("prompt_eval_count", info.get("input_tokens", 0))
         completion_tokens = info.get("eval_count", info.get("output_tokens", 0))
         total_tokens = prompt_tokens + completion_tokens 

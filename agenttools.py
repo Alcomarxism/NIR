@@ -111,7 +111,7 @@ def create_heal_agent_tool(agent,squad):
 
     return heal_agent
 
-def create_give_order_tool(commander,squad):
+def create_give_order_tool(squad):
     @tool
     def give_order(name: str, order: str) -> str:
         """

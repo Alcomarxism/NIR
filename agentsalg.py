@@ -174,20 +174,7 @@ class AgentAssault(AgentSolder):
 
 class AgentMedic(AgentSolder):
     def __init__(self,pos,name,squad,sim):
-        self.recognise_radius=1
-        self.view_radius=1
-        self.shoot_max_radius=0
-        self.agent_class="Medic"
-        self.squad=squad
-        self.sim=sim
-        self.pos=pos
-        self.name=name
-        self.hp = 4
-        self.retreated = False
-        self.blocked_steps = 0
-        self.move_range = 1
-        self.move_tool = agenttools.create_move_tool(self,self.squad,self.sim.map,self.move_range)
-        self.send_report = agenttools.create_send_report_tool(self,self.squad)
+        super().__init__(pos,name,squad,sim,"Medic",1,1,0,4,1)
         self.heal_agent_tool = agenttools.create_heal_agent_tool(self,self.squad)
 
     def report(self,text,is_completed):
@@ -239,7 +226,6 @@ class AgentMedic(AgentSolder):
     async def make_decision(self):
         await asyncio.sleep(0)
         maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
-        # лечим раненого союзника рядом
         healed = False
         for ag in self.squad.agents:
             if ag is not self and ag.hp < 4:
@@ -253,6 +239,5 @@ class AgentMedic(AgentSolder):
             self.squad.orders[self.name] = []
             self.squad.metrics_collector.true_response += 1
             return
-        # иначе выполняем приказ
         self.follow_order()
         self.squad.metrics_collector.true_response += 1

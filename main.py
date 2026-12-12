@@ -3,7 +3,7 @@ import asyncio
 import simulation
 
 sim=simulation.Simulation()
-vis=visualization.Visualizator()
+vis=visualization.Visualizator(sim)
 
 async def main():
     sim_task = asyncio.create_task(sim.run_async_simulation())

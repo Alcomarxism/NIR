@@ -79,7 +79,7 @@ class AgentBase():
 class AgentCommander(AgentBase):
     def __init__(self, llm, max_context, squad):
         self.squad = squad
-        self.give_order_tool = agenttools.create_give_order_tool(self, squad)
+        self.give_order_tool = agenttools.create_give_order_tool(squad)
         llm = llm.bind_tools([self.give_order_tool])
         self.prompt = PromptTemplate(
             template="""Ты - командир отряда. Твоя цель - найти цель TARGET и удерживать ее
