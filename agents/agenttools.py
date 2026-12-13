@@ -8,7 +8,7 @@ def can_reach(map,start,target,max_step,blocked=None):
     rows = len(map)
     cols = len(map[0]) if rows > 0 else 0
     tr, tc = target
-    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] != "WALL"):
+    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] not in ("WALL", "DOOR")):
         return False
     queue = deque([(start, 0)])
     visited = {start}
@@ -24,7 +24,7 @@ def can_reach(map,start,target,max_step,blocked=None):
                 continue
             if (nr, nc) in blocked:
                 continue
-            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] != "WALL":
+            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] not in ("WALL", "DOOR"):
                 visited.add((nr, nc))
                 queue.append(((nr, nc), dist + 1))
     return False

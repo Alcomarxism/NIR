@@ -10,7 +10,6 @@ COLOR_AGENT_RED = (255, 0, 0)
 COLOR_AGENT_BLUE = (0, 0, 255)
 COLOR_TARGET = (0, 255, 0)
 COLOR_GRID = (100, 100, 100)
-COLOR_FRONTIER = (255, 165, 0)
 COLOR_TEXT_BG = (20, 20, 20)
 COLOR_TEXT = (220, 220, 220)
 COLOR_AGENT_TEXT = (255, 255, 255)
@@ -115,9 +114,9 @@ class Visualizator:
             for c in range(len(sim.map)):
                 rect = pygame.Rect(offset_x + c * cell_size, offset_y + r * cell_size, cell_size, cell_size)
                 cell_type = sim.map[r][c]
-                if cell_type == 1:
+                if cell_type == "WALL":
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
-                elif cell_type == 2:
+                elif cell_type == "DOOR":
                     pygame.draw.rect(self.screen, COLOR_DOOR, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)

@@ -10,7 +10,6 @@ class Squad():
         self.sim = sim
         self.map = MemoryMap(len(sim.map))
         self.logs = []
-        self.markers = {}
 
     def get_logs(self):
         logs = []
@@ -27,6 +26,13 @@ class Squad():
 
     def expire_markers(self, step_num, max_age=2):
         self.map.expire_markers(self.agents, step_num, max_age)
+
+    async def step(self):
+        self.metrics_collector.start_step()
+        self.expire_markers(getattr(self.sim, "step_num", 0))
+        for a in list(self.agents):
+            await a.make_decision()
+        self.metrics_collector.end_step()
 
     def kill_agent(self, name):
         agent_to_remove = None
@@ -70,13 +76,6 @@ class SquadAI(Squad):
         self.agents = recons + assaults + medics + [self.commander]
         self.commander.init_reports()
 
-    async def step(self):
-        self.metrics_collector.start_step()
-        self.expire_markers(getattr(self.sim, "step_num", 0))
-        for a in list(self.agents):
-            await a.make_decision()
-        self.metrics_collector.end_step()
-
 
 class SquadAlg(Squad):
     def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos):
@@ -89,10 +88,3 @@ class SquadAlg(Squad):
         medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim) for i in range(len(medic_start_pos))]
         self.agents = recons + assaults + medics + [self.commander]
         self.commander.init_reports()
-
-    async def step(self):
-        self.metrics_collector.start_step()
-        self.expire_markers(getattr(self.sim, "step_num", 0))
-        for a in list(self.agents):
-            await a.make_decision()
-        self.metrics_collector.end_step()

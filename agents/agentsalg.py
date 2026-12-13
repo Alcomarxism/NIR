@@ -88,12 +88,6 @@ class AgentCommander:
                         ag.order = path
                         break
 
-        if not recons and not assaults and not medics:
-            if target:
-                path = maptools.bfs_path(self.squad.map.grid, self.pos, target, occupied)
-                if path:
-                    self.order = path
-
 
 class AgentSolder():
     def __init__(self,pos,name,squad,sim,agent_class,view_radius,shoot_max_radius,hp,move_range):
@@ -250,57 +244,6 @@ class AgentMedic(AgentSolder):
 
     def report(self,text,is_completed):
         self.send_report.invoke({"report": text, "is_completed": is_completed})
-
-    def follow_order(self):
-        if len(self.order)==0:
-            return
-        for _ in range(self.move_range):
-            order = self.order
-            if len(order)==0:
-                break
-            goal = order[-1]
-            nr, nc = order[0]
-            result = self.move_tool.invoke({"x": nr, "y": nc})
-            if result != "Успешный шаг.":
-                if self.sim.map.is_door(nr, nc):
-                    open_result = self.open_door_tool.invoke({"x": nr, "y": nc})
-                    if "открыта" in open_result:
-                        self.report("Открыл дверь и прошёл", False)
-                    else:
-                        self.report(f"Не удалось открыть дверь: {open_result}", False)
-                    self.order = order[1:] if len(order) > 1 else []
-                    return
-                occupied = {a.pos for a in self.squad.agents if a is not self}
-                new_order = maptools.bfs_path(self.squad.map.grid, self.pos, goal, occupied)
-                if new_order:
-                    self.order = new_order
-                else:
-                    self.blocked_steps += 1
-                    if self.blocked_steps >= 3:
-                        self.report("Приказ невыполним: путь заблокирован", False)
-                        self.order = []
-                return
-            self.blocked_steps = 0
-            self.order = order[1:]
-        if len(self.order)==0:
-            self.report("Приказ выполнен", True)
-
-    def get_safest_neighbor(self):
-        danger_map = self.squad.map.find_dangerous_cells(self.pos, self.view_radius)
-        r, c = self.pos
-        candidates = []
-        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-            nr, nc = r + dr, c + dc
-            key = f"[{nr},{nc}]"
-            if key not in danger_map:
-                continue
-            if self.squad.map[nr][nc] == "ENEMY":
-                continue
-            candidates.append((danger_map[key], (nr, nc)))
-        if not candidates:
-            return None
-        candidates.sort(key=lambda item: item[0])
-        return candidates[0][1]
 
     async def make_decision(self):
         await asyncio.sleep(0)
