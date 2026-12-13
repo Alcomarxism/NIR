@@ -15,7 +15,7 @@ class AgentCommander:
         self.reports = {}
         self.move_tool = agenttools.create_move_tool(self, squad, sim.map, 1)
         self.give_order_tool = agenttools.create_give_order_tool(name, squad)
-        self.frontier_assignments = {}  # frontier -> agent name, чтобы не дублировать
+        self.frontier_assignments = {}
 
     def init_reports(self):
         self.reports = {ag.name: "Нет отчета" for ag in self.squad.agents}
@@ -25,39 +25,29 @@ class AgentCommander:
         enemies = self.squad.map.get_all_enemies()
         target = self.squad.map.get_target()
 
-        # Собираем занятые позиции
         occupied = {a.pos for a in self.squad.agents if a is not self}
 
-        # Определяем роли агентов
         recons = [ag for ag in self.squad.agents if ag.agent_class == "Recon"]
         assaults = [ag for ag in self.squad.agents if ag.agent_class == "Assault"]
         medics = [ag for ag in self.squad.agents if ag.agent_class == "Medic"]
 
-        # --- Стратегия commanders: распределяем агентов ---
-
-        # 1. Разведчики — на фронтиры, по одному на каждый
         available_frontiers = list(frontiers)
-        # Удаляем уже взятые фронтиры
         used_frontiers = set(self.frontier_assignments.values())
         available_frontiers = [f for f in available_frontiers if f not in used_frontiers]
 
-        # Сначала проверяем, есть ли разведчики рядом с врагом — если да, отозвать их
         for ag in recons:
             enemies_near = self.squad.map.get_enemies_in_radius(ag.pos, ag.view_radius)
             if len(enemies_near) > 0:
-                # Разведчик увидел врага — отозвать с фронта
                 if ag.name in self.frontier_assignments:
                     del self.frontier_assignments[ag.name]
                 ag.order = []
                 continue
 
-        # Назначаем новых разведчиков на фронтиры
         for ag in recons:
             if len(getattr(ag, "order", [])) > 0:
-                continue  # Уже выполняет приказ
+                continue
             if not available_frontiers:
                 break
-            # Ближайший свободный фронтир
             nearest = min(available_frontiers, key=lambda f: abs(f[0]-ag.pos[0]) + abs(f[1]-ag.pos[1]))
             path = maptools.bfs_path(self.squad.map.grid, ag.pos, nearest, occupied)
             if path:
@@ -65,19 +55,16 @@ class AgentCommander:
                 self.frontier_assignments[ag.name] = nearest
                 available_frontiers.remove(nearest)
 
-        # 2. Штурмовики — на ближайших врагов (несколько на одного для численного перевеса)
         for ag in assaults:
             if len(getattr(ag, "order", [])) > 0:
                 continue
             if not enemies:
                 break
-            # Ближайший враг
             nearest_enemy = min(enemies, key=lambda e: abs(e[0]-ag.pos[0]) + abs(e[1]-ag.pos[1]))
             path = maptools.bfs_path(self.squad.map.grid, ag.pos, nearest_enemy, occupied)
             if path:
                 ag.order = path
 
-        # 3. Медики — к раненым союзникам (HP < 4)
         for ag in medics:
             if len(getattr(ag, "order", [])) > 0:
                 continue
@@ -85,7 +72,7 @@ class AgentCommander:
             for other in self.squad.agents:
                 if other is not ag and other.hp < 4:
                     dist = abs(other.pos[0]-ag.pos[0]) + abs(other.pos[1]-ag.pos[1])
-                    if dist <= 2:  # Медик может дойти за 2 хода
+                    if dist <= 2:
                         wounded = other
                         break
             if wounded:
@@ -93,7 +80,6 @@ class AgentCommander:
                 if path:
                     ag.order = path
 
-        # 4. Если цель найдена и nadie не занят — sending assault к цели
         if target is not None:
             for ag in assaults:
                 if len(getattr(ag, "order", [])) == 0:
@@ -102,7 +88,6 @@ class AgentCommander:
                         ag.order = path
                         break
 
-        # 5. Командир сам может сходить к цели, если всё спокойно
         if not recons and not assaults and not medics:
             if target:
                 path = maptools.bfs_path(self.squad.map.grid, self.pos, target, occupied)
@@ -144,7 +129,6 @@ class AgentSolder():
             nr, nc = order[0]
             result = self.move_tool.invoke({"x": nr, "y": nc})
             if result != "Успешный шаг.":
-                # Если клетка - закрытая дверь, пытаемся открыть её
                 if self.sim.map.is_door(nr, nc):
                     open_result = self.open_door_tool.invoke({"x": nr, "y": nc})
                     if "открыта" in open_result:
@@ -208,9 +192,7 @@ class AgentRecon(AgentSolder):
         self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
         enemies = self.squad.map.get_enemies_in_radius(self.pos, self.view_radius)
 
-        # Если рядом враг — отступаем (как у AI разведчика)
         if len(enemies)>0:
-            # Отступаем на безопасную клетку
             moved = False
             for _ in range(self.move_range):
                 nxt = self.get_safest_neighbor()
@@ -222,7 +204,6 @@ class AgentRecon(AgentSolder):
                 if len(self.squad.map.get_enemies_in_radius(self.pos, self.view_radius))==0:
                     moved = True
                     break
-            # После отступления отправляем отчет
             self.report("Отошёл в безопасную зону", False)
             self.order = []
         else:
@@ -238,7 +219,6 @@ class AgentAssault(AgentSolder):
         await asyncio.sleep(0)
         self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
 
-        # Если HP <= 2 — отступаем (как у AI штурмовика)
         if self.hp <= 2:
             if not self.retreated:
                 nxt = self.get_safest_neighbor()
@@ -250,7 +230,6 @@ class AgentAssault(AgentSolder):
             self.squad.metrics_collector.true_response += 1
             return
 
-        # Если есть враги в радиусе_view — стреляем в ближайшего (как у AI штурмовика)
         enemies = self.squad.map.get_enemies_in_radius(self.pos, self.view_radius)
         if len(enemies)>0:
             fb = self.shoot_enemies(enemies)
@@ -283,7 +262,6 @@ class AgentMedic(AgentSolder):
             nr, nc = order[0]
             result = self.move_tool.invoke({"x": nr, "y": nc})
             if result != "Успешный шаг.":
-                # Если клетка - закрытая дверь, пытаемся открыть её
                 if self.sim.map.is_door(nr, nc):
                     open_result = self.open_door_tool.invoke({"x": nr, "y": nc})
                     if "открыта" in open_result:
@@ -328,7 +306,6 @@ class AgentMedic(AgentSolder):
         await asyncio.sleep(0)
         self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
 
-        # Если есть раненые союзники рядом — лечим их (как у AI медика)
         healed = False
         for ag in self.squad.agents:
             if ag is not self and ag.hp < 4:
@@ -344,7 +321,6 @@ class AgentMedic(AgentSolder):
             self.squad.metrics_collector.true_response += 1
             return
 
-        # Если HP <= 2 — отступаем
         if self.hp <= 2:
             if not self.retreated:
                 nxt = self.get_safest_neighbor()

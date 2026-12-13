@@ -39,7 +39,6 @@ class Squad():
                 break
         if agent_to_remove is None:
             return False
-        # Отчет о смерти отправляется командиру
         commander = getattr(self, "commander", None)
         if commander is not None and hasattr(commander, "reports"):
             commander.reports[name] = f"Убит в {agent_to_remove.pos}"
