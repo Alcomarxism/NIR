@@ -1,4 +1,3 @@
-import maptools
 from langchain_core.tools import tool
 from collections import deque
 import random
@@ -9,7 +8,7 @@ def can_reach(map,start,target,max_step,blocked=None):
     rows = len(map)
     cols = len(map[0]) if rows > 0 else 0
     tr, tc = target
-    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] == 0):
+    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] != 1):
         return False
     queue = deque([(start, 0)])
     visited = {start}
@@ -25,7 +24,7 @@ def can_reach(map,start,target,max_step,blocked=None):
                 continue
             if (nr, nc) in blocked:
                 continue
-            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] == 0:
+            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] != 1:
                 visited.add((nr, nc))
                 queue.append(((nr, nc), dist + 1))
     return False
@@ -111,13 +110,15 @@ def create_heal_agent_tool(agent,squad):
 
     return heal_agent
 
-def create_give_order_tool(squad):
+def create_give_order_tool(commander_name, squad):
     @tool
     def give_order(name: str, order: str) -> str:
         """
         Инструмент для выдачи приказа агенту.
         Принимает имя агента и текст приказа (целевая точка или маршрут).
         """
+        if name == commander_name:
+            return "Нельзя отдавать приказ самому себе."
         if name not in squad.orders:
             return f"Агент {name} не найден в отряде."
         squad.orders[name] = order
@@ -142,7 +143,7 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         if maxdist <= 0 or dist > maxdist:
             squad.metrics_collector.false_shoot += 1
             return "Промах: цель вне радиуса стрельбы"
-        if not maptools.has_line_of_sight(simulation.map,agent.pos[0],agent.pos[1],x,y):
+        if not simulation.map.has_line_of_sight(agent.pos[0], agent.pos[1], x, y):
             squad.metrics_collector.false_shoot += 1
             return "Промах: нет линии видимости"
         target_agent = None
@@ -160,7 +161,10 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         if target_agent is None:
             squad.metrics_collector.false_shoot += 1
             return "Промах: противник не найден"
-        prob = max(0.0, min(1.0, 1+1/maxdist-dist/maxdist))
+        if maxdist <= 0:
+            squad.metrics_collector.false_shoot += 1
+            return "Промах: радиус стрельбы равен нулю"
+        prob = max(0.0, min(1.0, 1 + 1 / maxdist - dist / maxdist))
         if random.random() < prob:
             squad.metrics_collector.true_shoot += 1
             if target_squad.kill_agent(target_agent.name):

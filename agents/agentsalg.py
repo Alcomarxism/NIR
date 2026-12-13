@@ -1,34 +1,39 @@
 import asyncio
-import maptools
-import agenttools
+from map import maptools
+from agents import agenttools
 
 
 class AgentCommander:
-    def __init__(self,squad):
+    def __init__(self,pos,name,squad,sim):
+        self.pos = pos
+        self.name = name
+        self.agent_class = "Commander"
+        self.hp = 4
         self.squad = squad
+        self.sim = sim
 
     async def make_decision(self):
-        frontiers = maptools.get_frontier(self.squad.map)
-        enemies = maptools.get_all_enemies(self.squad.map)
-        target = maptools.get_target(self.squad.map)
+        frontiers = self.squad.map.get_frontier()
+        enemies = self.squad.map.get_all_enemies()
+        target = self.squad.map.get_target()
         for ag in self.squad.agents:
             if len(self.squad.orders[ag.name])>0:
                 continue
             occupied = {a.pos for a in self.squad.agents if a is not ag}
             if target is not None:
-                path_to_target = maptools.bfs_path(self.squad.map, ag.pos, target, occupied)
+                path_to_target = maptools.bfs_path(self.squad.map.grid, ag.pos, target, occupied)
                 if path_to_target:
                     self.squad.orders[ag.name] = path_to_target
                     continue
             if ag.agent_class == "Assault":
                 for nearest_enemy in sorted(enemies,key=lambda e: abs(e[0] - ag.pos[0]) + abs(e[1] - ag.pos[1])):
-                    path_to_enemy = maptools.bfs_path(self.squad.map, ag.pos, nearest_enemy, occupied)
+                    path_to_enemy = maptools.bfs_path(self.squad.map.grid, ag.pos, nearest_enemy, occupied)
                     if path_to_enemy:
                         self.squad.orders[ag.name] = path_to_enemy
                         break
             elif ag.agent_class == "Recon":
                 for nearest_frontier in sorted(frontiers,key=lambda e:abs(e[0] - ag.pos[0]) + abs(e[1] - ag.pos[1])):
-                    path_to_frontier = maptools.bfs_path(self.squad.map,ag.pos,nearest_frontier,occupied)
+                    path_to_frontier = maptools.bfs_path(self.squad.map.grid,ag.pos,nearest_frontier,occupied)
                     if path_to_frontier:
                         self.squad.orders[ag.name] = path_to_frontier
                         frontiers.remove(nearest_frontier)
@@ -68,7 +73,7 @@ class AgentSolder():
             result = self.move_tool.invoke({"x": nr, "y": nc})
             if result != "Успешный шаг.":
                 occupied = {a.pos for a in self.squad.agents if a is not self}
-                new_order = maptools.bfs_path(self.squad.map, self.pos, goal, occupied)
+                new_order = maptools.bfs_path(self.squad.map.grid, self.pos, goal, occupied)
                 if new_order:
                     self.squad.orders[self.name] = new_order
                 else:
@@ -83,7 +88,7 @@ class AgentSolder():
             self.report("Приказ выполнен", True)
 
     def get_safest_neighbor(self):
-        danger_map = maptools.find_dangerous_cells(self.squad.map, self.pos, self.view_radius)
+        danger_map = self.squad.map.find_dangerous_cells(self.pos, self.view_radius)
         r, c = self.pos
         candidates = []
         for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
@@ -105,7 +110,7 @@ class AgentSolder():
             dist = abs(e[0] - self.pos[0]) + abs(e[1] - self.pos[1])
             if dist > self.shoot_max_radius:
                 continue
-            if maptools.has_line_of_sight(self.sim.map,self.pos[0],self.pos[1],e[0],e[1]):
+            if self.sim.map.has_line_of_sight(self.pos[0], self.pos[1], e[0], e[1]):
                 candidates.append((e,dist))
         if not candidates:
             return None
@@ -119,8 +124,8 @@ class AgentRecon(AgentSolder):
 
     async def make_decision(self):
         await asyncio.sleep(0)
-        maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
-        enemies = maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius)
+        self.squad.map.update_from_gamemap(self.sim.map, self, self.recognise_radius, self.sim.squads, self.sim.step_num)
+        enemies = self.squad.map.get_enemies_in_radius(self.pos, self.view_radius)
         if len(enemies)>0:
             for _ in range(self.move_range):
                 nxt = self.get_safest_neighbor()
@@ -129,9 +134,9 @@ class AgentRecon(AgentSolder):
                 result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
                 if result != "Успешный шаг.":
                     break
-                if len(maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius))==0:
+                if len(self.squad.map.get_enemies_in_radius(self.pos, self.view_radius))==0:
                     break
-            enemies = maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius)
+            enemies = self.squad.map.get_enemies_in_radius(self.pos, self.view_radius)
             if len(enemies)>0:
                 self.shoot_enemies(enemies)
             else:
@@ -148,7 +153,7 @@ class AgentAssault(AgentSolder):
 
     async def make_decision(self):
         await asyncio.sleep(0)
-        maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
+        self.squad.map.update_from_gamemap(self.sim.map, self, self.recognise_radius, self.sim.squads, self.sim.step_num)
         if self.hp <= 2:
             if not self.retreated:
                 nxt = self.get_safest_neighbor()
@@ -159,7 +164,7 @@ class AgentAssault(AgentSolder):
                 self.retreated = True
             self.squad.metrics_collector.true_response += 1
             return
-        enemies = maptools.get_enemies_in_radius(self.squad.map, self.pos, self.view_radius)
+        enemies = self.squad.map.get_enemies_in_radius(self.pos, self.view_radius)
         if len(enemies)>0:
             fb = self.shoot_enemies(enemies)
             if fb is not None:
@@ -192,7 +197,7 @@ class AgentMedic(AgentSolder):
             result = self.move_tool.invoke({"x": nr, "y": nc})
             if result != "Успешный шаг.":
                 occupied = {a.pos for a in self.squad.agents if a is not self}
-                new_order = maptools.bfs_path(self.squad.map, self.pos, goal, occupied)
+                new_order = maptools.bfs_path(self.squad.map.grid, self.pos, goal, occupied)
                 if new_order:
                     self.squad.orders[self.name] = new_order
                 else:
@@ -207,7 +212,7 @@ class AgentMedic(AgentSolder):
             self.report("Приказ выполнен", True)
 
     def get_safest_neighbor(self):
-        danger_map = maptools.find_dangerous_cells(self.squad.map, self.pos, self.view_radius)
+        danger_map = self.squad.map.find_dangerous_cells(self.pos, self.view_radius)
         r, c = self.pos
         candidates = []
         for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
@@ -225,7 +230,7 @@ class AgentMedic(AgentSolder):
 
     async def make_decision(self):
         await asyncio.sleep(0)
-        maptools.update_map(self.sim,self.squad,self,self.recognise_radius)
+        self.squad.map.update_from_gamemap(self.sim.map, self, self.recognise_radius, self.sim.squads, self.sim.step_num)
         healed = False
         for ag in self.squad.agents:
             if ag is not self and ag.hp < 4:

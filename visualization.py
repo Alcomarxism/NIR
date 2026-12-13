@@ -122,10 +122,10 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
         for cls, pos in sim.squads['RED'].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else ""
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
             self.draw_agent(pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
         for cls, pos in sim.squads['BLUE'].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else ""
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
             self.draw_agent(pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
     def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED,
@@ -156,7 +156,7 @@ class Visualizator:
                             break
                     if agent_at_cell is not None:
                         cls = agent_at_cell.agent_class
-                        label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else ""
+                        label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
                     else:
                         label = "М" if (r, c) in medic_positions else ""
                     self.draw_agent((r, c), ally_color, offset_x, offset_y, label)
