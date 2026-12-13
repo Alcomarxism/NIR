@@ -36,11 +36,18 @@ class MemoryMap(GridBase):
                     continue
                 if field.has_line_of_sight(r, c, nr, nc):
                     cell = field.get_cell(nr, nc)
-                    self.grid[nr][nc] = "WALL" if cell == 1 else ("EMPTY" if cell == 0 else cell)
+                    if cell == "DOOR":
+                        self.grid[nr][nc] = "DOOR"
+                    elif cell == "WALL":
+                        self.grid[nr][nc] = "WALL"
+                    elif cell == "EMPTY":
+                        self.grid[nr][nc] = "EMPTY"
+                    else:
+                        self.grid[nr][nc] = cell
                     for sq in squads:
                         for ag in squads[sq].agents:
                             if ag.pos[0] == nr and ag.pos[1] == nc:
-                                if cell == "TARGET" or cell == 1:
+                                if cell == "TARGET" or cell == "WALL":
                                     continue
                                 if sq == agent.squad.squad_name:
                                     self.grid[ag.pos[0]][ag.pos[1]] = "ALLY"

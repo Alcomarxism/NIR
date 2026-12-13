@@ -131,7 +131,7 @@ def has_line_of_sight(grid, r0, c0, r1, c1):
     while True:
         if curr_r == r1 and curr_c == c1:
             return True
-        if (curr_r, curr_c) != (r0, c0) and grid[curr_r][curr_c] == 1:
+        if (curr_r, curr_c) != (r0, c0) and grid[curr_r][curr_c] in ("WALL", "DOOR"):
             return False
         e2 = 2 * err
         if e2 > -dc:

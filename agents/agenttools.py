@@ -8,7 +8,7 @@ def can_reach(map,start,target,max_step,blocked=None):
     rows = len(map)
     cols = len(map[0]) if rows > 0 else 0
     tr, tc = target
-    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] != 1):
+    if not (0 <= tr < rows and 0 <= tc < cols and map[tr][tc] != "WALL"):
         return False
     queue = deque([(start, 0)])
     visited = {start}
@@ -24,7 +24,7 @@ def can_reach(map,start,target,max_step,blocked=None):
                 continue
             if (nr, nc) in blocked:
                 continue
-            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] != 1:
+            if 0 <= nr < rows and 0 <= nc < cols and map[nr][nc] != "WALL":
                 visited.add((nr, nc))
                 queue.append(((nr, nc), dist + 1))
     return False
@@ -62,7 +62,9 @@ def create_send_report_tool(agent,squad):
         Инструмент для отправко отчета командиру
         Принимает отчет в формате строки и булевый флаг, отвечающий за то, был ли выполене приказ
         """
-        squad.reports[agent.name]=report
+        commander = getattr(agent, "commander", None)
+        if commander is not None and hasattr(commander, "reports"):
+            commander.reports[agent.name] = report
         if is_completed:
             squad.metrics_collector.true_orders += 1
         else:
@@ -119,9 +121,14 @@ def create_give_order_tool(commander_name, squad):
         """
         if name == commander_name:
             return "Нельзя отдавать приказ самому себе."
-        if name not in squad.orders:
+        target_agent = None
+        for ag in squad.agents:
+            if ag.name == name:
+                target_agent = ag
+                break
+        if target_agent is None:
             return f"Агент {name} не найден в отряде."
-        squad.orders[name] = order
+        target_agent.order = order
         return f"Приказ для {name} отдан: {order}"
     return give_order
 
@@ -161,9 +168,6 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         if target_agent is None:
             squad.metrics_collector.false_shoot += 1
             return "Промах: противник не найден"
-        if maxdist <= 0:
-            squad.metrics_collector.false_shoot += 1
-            return "Промах: радиус стрельбы равен нулю"
         prob = max(0.0, min(1.0, 1 + 1 / maxdist - dist / maxdist))
         if random.random() < prob:
             squad.metrics_collector.true_shoot += 1
@@ -175,3 +179,25 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         return "Промах"
 
     return shoot_enemy
+
+
+def create_open_door_tool(agent, squad, field):
+    @tool
+    def open_door(x: int, y: int) -> str:
+        """
+        Инструмент для открытия двери.
+        Принимает целевые координаты x и y.
+        Дверь может быть открыта только на расстоянии не более 1 клетки.
+        После открытия клетка становится пустой.
+        """
+        dist = abs(agent.pos[0] - x) + abs(agent.pos[1] - y)
+        if dist > 1:
+            return "Дверь слишком далеко: открытие возможно только на расстоянии 1 клетки"
+        if not field.is_in_bounds(x, y):
+            return "Координаты за пределами карты"
+        if not field.is_door(x, y):
+            return "На указанных координатах нет двери"
+        field.open_door(x, y)
+        return "Дверь открыта"
+
+    return open_door

@@ -5,6 +5,7 @@ import textwrap
 COLOR_FOG = (30, 30, 30)
 COLOR_EMPTY = (230, 230, 230)
 COLOR_WALL = (70, 70, 70)
+COLOR_DOOR = (139, 69, 19)
 COLOR_AGENT_RED = (255, 0, 0)
 COLOR_AGENT_BLUE = (0, 0, 255)
 COLOR_TARGET = (0, 255, 0)
@@ -116,16 +117,21 @@ class Visualizator:
                 cell_type = sim.map[r][c]
                 if cell_type == 1:
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
+                elif cell_type == 2:
+                    pygame.draw.rect(self.screen, COLOR_DOOR, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
-        for cls, pos in sim.squads['RED'].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
+        squad_keys = list(sim.squads.keys())
+        red_key = squad_keys[0] if len(squad_keys) > 0 else 'RED'
+        blue_key = squad_keys[1] if len(squad_keys) > 1 else 'BLUE'
+        for cls, pos in sim.squads[red_key].get_agents_pos():
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else ""
             self.draw_agent(pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
-        for cls, pos in sim.squads['BLUE'].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
+        for cls, pos in sim.squads[blue_key].get_agents_pos():
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else ""
             self.draw_agent(pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
     def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED,
@@ -142,6 +148,8 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_FOG, rect)
                 elif cell_type == "WALL":
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
+                elif cell_type == "DOOR":
+                    pygame.draw.rect(self.screen, COLOR_DOOR, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 elif cell_type == "ENEMY":
@@ -240,26 +248,29 @@ class Visualizator:
         col3 = self.col3
         row0 = self.row0
         row1 = self.row1
+        squad_keys = list(sim.squads.keys())
 
         self.draw_field(sim, offset_x=col0, offset_y=row0)
-        self.draw_memory(sim.squads['RED'].map, offset_x=col1, offset_y=row0,
+        red_key = squad_keys[0] if len(squad_keys) > 0 else 'RED'
+        blue_key = squad_keys[1] if len(squad_keys) > 1 else 'BLUE'
+        self.draw_memory(sim.squads[red_key].map, offset_x=col1, offset_y=row0,
                          ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE,
-                         medic_positions={ag.pos for ag in sim.squads['RED'].agents if ag.agent_class == "Medic"},
-                         sim_agents=sim.squads['RED'].agents)
-        self.draw_memory(sim.squads['BLUE'].map, offset_x=col0, offset_y=row1,
+                         medic_positions={ag.pos for ag in sim.squads[red_key].agents if ag.agent_class == "Medic"},
+                         sim_agents=sim.squads[red_key].agents)
+        self.draw_memory(sim.squads[blue_key].map, offset_x=col0, offset_y=row1,
                          ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED,
-                         medic_positions={ag.pos for ag in sim.squads['BLUE'].agents if ag.agent_class == "Medic"},
-                         sim_agents=sim.squads['BLUE'].agents)
-        self.draw_text_panel("Отряд RED", sim.squads['RED'].get_logs(), offset_x=col2, offset_y=row0,
+                         medic_positions={ag.pos for ag in sim.squads[blue_key].agents if ag.agent_class == "Medic"},
+                         sim_agents=sim.squads[blue_key].agents)
+        self.draw_text_panel("Отряд " + red_key, sim.squads[red_key].get_logs(), offset_x=col2, offset_y=row0,
                              title_color=COLOR_AGENT_RED, width=self.panel_width,
                              panel_key="logs_red")
-        self.draw_text_panel("Отряд BLUE", sim.squads['BLUE'].get_logs(), offset_x=col2, offset_y=row1,
+        self.draw_text_panel("Отряд " + blue_key, sim.squads[blue_key].get_logs(), offset_x=col2, offset_y=row1,
                              title_color=COLOR_AGENT_BLUE, width=self.panel_width,
                              panel_key="logs_blue")
-        self.draw_text_panel("Метрики RED", sim.squads['RED'].metrics_collector.get_text_metrics(),
+        self.draw_text_panel("Метрики " + red_key, sim.squads[red_key].metrics_collector.get_text_metrics(),
                              offset_x=col3, offset_y=row0, title_color=COLOR_AGENT_RED, width=self.panel_width,
                              panel_key="metrics_red")
-        self.draw_text_panel("Метрики BLUE", sim.squads['BLUE'].metrics_collector.get_text_metrics(),
+        self.draw_text_panel("Метрики " + blue_key, sim.squads[blue_key].metrics_collector.get_text_metrics(),
                              offset_x=col3, offset_y=row1, title_color=COLOR_AGENT_BLUE, width=self.panel_width,
                              panel_key="metrics_blue")
         pygame.display.flip()
