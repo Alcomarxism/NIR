@@ -2,7 +2,8 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 import json
-from agents import agenttools
+from agents import communication_tools
+from agents import action_tools
 
 
 class AgentBase():
@@ -40,6 +41,8 @@ class AgentBase():
         self.metrics_collector.record_tokens(info)
 
     async def make_decision(self):
+        if self.action_taken:
+            return
         current_human_msg = self._build_current_human_msg()
         messages = self._build_messages(current_human_msg)
         response = await self._call_llm(messages)
@@ -68,6 +71,8 @@ class AgentBase():
                     else:
                         tool_result = tool.invoke(tool_call["args"])
                     self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
+                    if tool_call["name"] in ("move_to_cell", "shoot_enemy", "heal_agent", "open_door"):
+                        self.action_taken = True
             self.metrics_collector.true_response += 1
         except Exception as e:
             print(f"Ошибка выполнения инструментов: {e}")
@@ -78,17 +83,18 @@ class AgentBase():
 
 
 class AgentSolder(AgentBase):
-    def __init__(self, llm, max_context, pos, name, squad, sim, prompt, agent_class, view_radius, hp, move_range, tools=None, max_messages_multiplier=3):
-        self.view_radius = view_radius
+    def __init__(self, llm, max_context, pos, name, squad, sim, prompt, agent_class, max_hp, move_range, channel, tools=None, max_messages_multiplier=3):
         self.agent_class = agent_class
         self.squad = squad
         self.sim = sim
         self.pos = pos
         self.name = name
-        self.hp = hp
+        self.max_hp = max_hp
+        self.hp = max_hp
         self.order = "Нет приказа"
-        self.commander = getattr(squad, "commander", None)
+        self.channel = channel
         self.move_range = move_range
+        self.action_taken = False
         llm = llm.bind_tools(tools)
         super().__init__(llm, max_context, squad.metrics_collector, prompt, max_messages_multiplier=max_messages_multiplier)
 
@@ -106,56 +112,71 @@ class AgentSolder(AgentBase):
         return None
 
     def _build_current_human_msg(self) -> HumanMessage:
-        self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
+        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
+        self.channel.send_report(
+            self,
+            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}, Приказ: {self.order}",
+            False
+        )
+        all_agents = self.channel.get_all_agents_state()
+        my_state = self.channel.get_agent_state(self.name)
         return HumanMessage(f"""Текущее состояние на ходу:
         - Текущая позиция: {self.pos}
-        - Поле зрения: {json.dumps(self.squad.map.get_view(self.pos, self.view_radius))}
-        - Враги в поле зрения: {json.dumps(self.squad.map.get_enemies_in_radius(self.pos, self.view_radius))}
-        - Уровень опасности клеток: {json.dumps(self.squad.map.find_dangerous_cells(self.pos, self.view_radius))}
-        - Текущий приказ от командира: {self.order}
+        - Поле зрения: {json.dumps(self.squad.map.get_view(self.pos))}
+        - Враги в поле зрения: {json.dumps(self.squad.map.get_enemies_in_radius(self.pos))}
+        - Уровень опасности клеток: {json.dumps(self.squad.map.find_dangerous_cells(self.pos))}
+        - Текущий приказ от командира: {self.channel.get_order(self.name)}
         - HP: {self.hp}
+        - Состояние всех агентов (через канал связи): {json.dumps(all_agents)}
         Оцени обстановку и выполни подходящее действие.""")
 
     def _post_handle_response(self):
-        self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
+        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
 
 
 class AgentCommander(AgentSolder):
-    def __init__(self, llm, max_context, pos, name, squad, sim):
-        self.give_order_tool = agenttools.create_give_order_tool(name, squad)
-        self.move_tool = agenttools.create_move_tool(self, squad, sim.map, 1)
+    def __init__(self, llm, max_context, pos, name, squad, sim, channel):
+        self.give_order_tool = communication_tools.create_give_order_tool(name, squad, channel)
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.max_hp = 4
+        self.hp = self.max_hp
         self.prompt = PromptTemplate(
             template="""Ты - командир отряда. Твоя цель - найти цель TARGET на карте и удерживать её.
 
             В твоем распоряжении 4 класса агентов:
             - Recon (разведчик) - может пройти до 2 клеток за ход, исследует карту, отступает при встрече с врагом.
             - Assault (штурмовик) - ходит на 1 клетку за ход, стреляет по врагам на расстоянии до 3 клеток.
-            - Medic (медик) - ходит на 1 клетку за ход, лечит союзников с HP < 4 на расстоянии 1 клетки.
+            - Medic (медик) - ходит на 1 клетку за ход, лечит союзников с HP < {max_hp} на расстоянии 1 клетки.
             - Commander (ты) - ходит на 1 клетку за ход, координирует отряд.
 
             Правила действий:
             1. Разведчики исследуют границы неизвестной территории (фронтир). Если разведчик видит врага, он должен отступить на безопасную клетку.
             2. Штурмовики ищут и устраняют вражеских агентов. Старайся отправить нескольких штурмовиков на одного врага для численного перевеса.
-            3. Медик лечит раненых союзников (HP < 4) рядом с собой. Если раненых нет, медик выполняет обычные приказы.
+            3. Медик лечит раненых союзников (HP < {max_hp}) рядом с собой. Если раненых нет, медик выполняет обычные приказы.
             4. Каждый агент может получить только один приказ за ход. Пока агент не отчитался о выполнении или несостоятельности приказа, не давай ему нового.
-            5. Для построения маршрута используй изученную карту. В приказе укажи полный путь до целевой точки.
+            5. Для построения маршрута используй изученную карту.
             6. Избегай столкновений агентов - не отправляй двух агентов на одну клетку.
 
             Отдавай приказы, вызывая инструмент give_order(name, order) для каждого агента, которому нужно дать задание.
-            В аргументе name укажи имя агента, в order — текст маршрута/цели.
+            В аргументе name укажи имя агента, в order — свободный текст с указанием, что делать агенту (цель, действие, точка).
+            Приказ может быть в произвольной текстовой форме, например: "Иди к точке (5,5)", "Устрани врага на (3,4)", "Лечи союзника на (2,2)", "Исследуй фронтир на границе карты".
 
             Требования к ответу:
             1. Опиши текстом общую стратегию распределения группы на этот ход.
             2. Вызови give_order для каждого агента, которому нужно отдать приказ (кроме себя).
-            """)
-        super().__init__(llm, max_context, pos, name, squad, sim, self.prompt, "Commander", 3,4,1, tools=[self.move_tool, self.give_order_tool], max_messages_multiplier=2)
-        self.reports = {}
-
-    def init_reports(self):
-        self.reports = {ag.name: "Нет отчета" for ag in self.squad.agents}
+            """.format(max_hp=self.max_hp))
+        super().__init__(llm, max_context, pos, name, squad, sim, self.prompt, "Commander", self.max_hp, 1, channel, tools=[self.move_tool, self.give_order_tool], max_messages_multiplier=2)
+        if hasattr(self, 'order'):
+            del self.order
 
     def _build_current_human_msg(self) -> HumanMessage:
-        self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
+        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
+        self.channel.send_report(
+            self,
+            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
+            False
+        )
+        all_agents = self.channel.get_all_agents_state()
         frontiers = self.squad.map.get_frontier()
         enemies = self.squad.map.get_all_enemies()
         target = self.squad.map.get_target()
@@ -165,30 +186,29 @@ class AgentCommander(AgentSolder):
                 map_dict[f"[{i},{j}]"] = self.squad.map[i][j]
         return HumanMessage(f"""Текущее состояние обстановки:
         - Твоя позиция: {self.pos}
-        - Твоё поле зрения: {json.dumps(self.squad.map.get_view(self.pos, self.view_radius))}
-        - Враги в твоём поле зрения: {json.dumps(self.squad.map.get_enemies_in_radius(self.pos, self.view_radius))}
-        - Уровень опасности клеток вокруг тебя: {json.dumps(self.squad.map.find_dangerous_cells(self.pos, self.view_radius))}
+        - Твоё поле зрения: {json.dumps(self.squad.map.get_view(self.pos))}
+        - Враги в твоём поле зрения: {json.dumps(self.squad.map.get_enemies_in_radius(self.pos))}
+        - Уровень опасности клеток вокруг тебя: {json.dumps(self.squad.map.find_dangerous_cells(self.pos))}
         - Твоё HP: {self.hp}
-        - Твой приказ: {self.order}
         - Изученная карта: {json.dumps(map_dict)}
-        - Имена и позиции агентов: {json.dumps([{"name": r.name, "pos": r.pos, "class": r.agent_class} for r in self.squad.agents])}
+        - Имена и позиции агентов (через канал связи): {json.dumps(all_agents)}
         - Точки на границе неизвестного (фронтир): {json.dumps(frontiers)}
         - Найденные противники: {json.dumps(enemies)}
-        - Отданные агентам приказы: {json.dumps({ag.name: ag.order for ag in self.squad.agents})}
-        - Отчеты от агентов: {json.dumps(self.reports)}
+        - Отчеты от агентов: {json.dumps({ag.name: self.channel.get_report(ag.name) for ag in self.squad.agents})}
         - Цель: {json.dumps("Не найдена" if target is None else target)}
         Оцени динамику изменений и отдай приказ на следующий ход.
         """)
 
     def _post_handle_response(self):
-        self.squad.map.update_from_gamemap(self.sim.map, self, self.view_radius, self.sim.squads, self.sim.step_num)
+        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
 
 
 class AgentRecon(AgentSolder):
-    def __init__(self, llm, max_context, pos, name, squad, sim):
-        self.move_tool = agenttools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = agenttools.create_send_report_tool(self, squad)
-        self.open_door_tool = agenttools.create_open_door_tool(self, squad, sim.map)
+    def __init__(self, llm, max_context, pos, name, squad, sim, channel):
+        self.max_hp = 4
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
             Ты - разведчик в лабиринте.
@@ -209,15 +229,16 @@ class AgentRecon(AgentSolder):
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", 3,4,2, tools=[self.move_tool, self.send_report, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", self.max_hp, 2, channel, tools=[self.move_tool, self.send_report, self.open_door_tool])
 
 
 class AgentAssault(AgentSolder):
-    def __init__(self, llm, max_context, pos, name, squad, sim):
-        self.move_tool = agenttools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = agenttools.create_send_report_tool(self, squad)
-        self.shoot_enemy = agenttools.create_shoot_enemy_tool(self, squad, squad.sim, 3)
-        self.open_door_tool = agenttools.create_open_door_tool(self, squad, sim.map)
+    def __init__(self, llm, max_context, pos, name, squad, sim, channel):
+        self.max_hp = 4
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, squad.sim, 3)
+        self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
             Ты - штурмовик в лабиринте.
@@ -239,15 +260,16 @@ class AgentAssault(AgentSolder):
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Assault", 3,4,1, tools=[self.move_tool, self.send_report, self.shoot_enemy, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Assault", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.shoot_enemy, self.open_door_tool])
 
 
 class AgentMedic(AgentSolder):
-    def __init__(self, llm, max_context, pos, name, squad, sim):
-        self.move_tool = agenttools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = agenttools.create_send_report_tool(self, squad)
-        self.heal_agent_tool = agenttools.create_heal_agent_tool(self, squad)
-        self.open_door_tool = agenttools.create_open_door_tool(self, squad, sim.map)
+    def __init__(self, llm, max_context, pos, name, squad, sim, channel):
+        self.max_hp = 4
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.heal_agent_tool = action_tools.create_heal_agent_tool(self, squad)
+        self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
             Ты - медик в лабиринте.
@@ -255,7 +277,7 @@ class AgentMedic(AgentSolder):
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
             Твои задачи:
-            1. Если рядом с тобой (на расстоянии 1 клетки) находится раненый союзник (HP < 4), исцели его на 1 HP с помощью инструмента `heal_agent(x, y)`, указав его координаты.
+            1. Если рядом с тобой (на расстоянии 1 клетки) находится раненый союзник (HP < {max_hp}), исцели его на 1 HP с помощью инструмента `heal_agent(x, y)`, указав его координаты.
             2. Если рядом нет раненых союзников, выполняй приказы командира, перемещаясь по указанным точкам через `move_to_cell`.
             3. Если твой HP стал 2 или менее, отступи на безопасную клетку и жди further instructions. После отступления отправь отчет.
             4. После выполнения любого действия (лечение, перемещение, отступление) всегда отправляй отчет через `send_report(report, is_completed)`.
@@ -266,6 +288,6 @@ class AgentMedic(AgentSolder):
             - `heal_agent(x, y)` - исцелить союзника на 1 HP на расстоянии 1 клетки.
             - `send_report(report, is_completed)` - отправить отчет командиру.
 
-            """,
+            """.format(max_hp=self.max_hp),
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Medic", 3,4,1, tools=[self.move_tool, self.send_report, self.heal_agent_tool, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Medic", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.heal_agent_tool, self.open_door_tool])

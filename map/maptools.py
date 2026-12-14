@@ -14,18 +14,12 @@ def get_frontier(mp):
                         if mp[ni][nj] == '?':
                             has_unknown_neighbor = True
                             break
-
                 if has_unknown_neighbor:
                     frontier.append((i, j))
     return frontier
 
 def get_all_enemies(mp):
-    enemies = []
-    for i in range(len(mp)):
-        for j in range(len(mp)):
-            if mp[i][j] == 'ENEMY':
-                enemies.append((i, j))
-    return enemies
+    return []
 
 def get_target(mp):
     for i in range(len(mp)):
@@ -34,9 +28,11 @@ def get_target(mp):
                 return (i, j)
     return None
 
-def get_enemies_in_radius(mp, pos, radius):
+def get_enemies_in_radius(mp, pos, radius=None):
     enemies = []
     r, c = pos
+    if radius is None:
+        radius = max(len(mp), len(mp[0]))
     for dr in range(-radius, radius + 1):
         for dc in range(-radius, radius + 1):
             nr, nc = r + dr, c + dc
@@ -45,8 +41,10 @@ def get_enemies_in_radius(mp, pos, radius):
                     enemies.append((nr, nc))
     return enemies
 
-def get_view(mp, pos, radius):
+def get_view(mp, pos, radius=None):
     r, c = pos
+    if radius is None:
+        radius = max(len(mp), len(mp[0]))
     view = {}
     for dr in range(-radius, radius + 1):
         for dc in range(-radius, radius + 1):
@@ -55,8 +53,10 @@ def get_view(mp, pos, radius):
                 view[f"[{nr},{nc}]"] = mp[nr][nc]
     return view
 
-def find_dangerous_cells(mp, pos, radius):
+def find_dangerous_cells(mp, pos, radius=None):
     r, c = pos
+    if radius is None:
+        radius = max(len(mp), len(mp[0]))
     enemy_positions = get_enemies_in_radius(mp, pos, radius)
     dangerous = {}
     for dr in range(-radius, radius + 1):
@@ -106,7 +106,7 @@ def bfs_path(map, start, target, blocked=None):
             if (nr, nc) in blocked and (nr, nc) != (gr, gc):
                 continue
             cell = map[nr][nc]
-            if (nr, nc) == (gr, gc) or cell in ("EMPTY", "ALLY", "TARGET"):
+            if (nr, nc) == (gr, gc) or cell in ("EMPTY", "TARGET"):
                 came_from[(nr, nc)] = (r, c)
                 queue.append((nr, nc))
 

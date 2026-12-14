@@ -22,8 +22,8 @@ CELL_MAX = 44
 FIELD_MIN = 250
 FIELD_MAX = 500
 PADDING = 16
-TOP_MARGIN = 50
-BOTTOM_MARGIN = 20
+TOP_MARGIN_PX = 50
+BOTTOM_MARGIN_PX = 20
 
 DEFAULT_WIDTH = 1200
 DEFAULT_HEIGHT = 800
@@ -55,6 +55,8 @@ class Visualizator:
         pygame.display.set_caption("Squad Simulation — RED vs BLUE")
         self.clock = pygame.time.Clock()
 
+        self.top_margin = TOP_MARGIN_PX
+        self.bottom_margin = BOTTOM_MARGIN_PX
         self.scroll_offsets = {}
 
         self._recompute_fonts()
@@ -66,23 +68,30 @@ class Visualizator:
         self.font_title = pygame.font.SysFont("Consolas", max(12, cs // 2), bold=True)
 
     def _recompute_layout(self, sim=None):
-        fmax = _clamp((self.width - self.padding * 5) // 4, FIELD_MIN, FIELD_MAX)
-        fmax = _clamp(fmax, self.map_size * CELL_MIN, self.map_size * CELL_MAX)
-        cell = fmax // self.map_size
+        avail_w = self.width - self.padding * 6
+        avail_h = self.height - self.top_margin - self.bottom_margin
+
+        field_max_w = int(avail_w * 0.35)
+        field_w = _clamp(field_max_w, self.map_size * CELL_MIN, FIELD_MAX)
+        cell = field_w // self.map_size
         cell = _clamp(cell, CELL_MIN, CELL_MAX)
         self.cell_size = cell
         self.field_width = cell * self.map_size
         self.field_height = self.field_width
 
-        self.col0 = 0
-        self.col1 = self.field_width + self.padding
-        self.col2 = (self.field_width + self.padding) * 2
-        self.col3 = (self.field_width + self.padding) * 3
+        remaining_w = avail_w - self.field_width
+        panel_w = max(150, remaining_w // 4)
 
-        self.row0 = TOP_MARGIN
-        self.row1 = self.field_height + self.padding + TOP_MARGIN
+        self.col0 = self.padding
+        self.col1 = self.col0 + self.field_width + self.padding
+        self.col2 = self.col1 + panel_w + self.padding
+        self.col3 = self.col2 + panel_w + self.padding
+        self.col4 = self.col3 + panel_w + self.padding
 
-        self.panel_width = max(250, self.width - self.col3 - self.padding)
+        self.row0 = self.top_margin
+        self.row1 = self.field_height + self.padding + self.top_margin
+
+        self.panel_width = panel_w
         self.panel_height = self.field_height
 
     def resize(self, new_w, new_h):
@@ -151,22 +160,6 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_DOOR, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)
-                elif cell_type == "ENEMY":
-                    pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
-                    self.draw_agent((r, c), enemy_color, offset_x, offset_y)
-                elif cell_type == "ALLY":
-                    pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
-                    agent_at_cell = None
-                    for ag in sim_agents:
-                        if ag.pos == (r, c):
-                            agent_at_cell = ag
-                            break
-                    if agent_at_cell is not None:
-                        cls = agent_at_cell.agent_class
-                        label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "К" if cls == "Commander" else ""
-                    else:
-                        label = "М" if (r, c) in medic_positions else ""
-                    self.draw_agent((r, c), ally_color, offset_x, offset_y, label)
                 else:
                     pygame.draw.rect(self.screen, COLOR_EMPTY, rect)
                 pygame.draw.rect(self.screen, COLOR_GRID, rect, 1)
@@ -241,37 +234,51 @@ class Visualizator:
 
         f = self.field_width
         p = self.padding
-        col0 = self.col0
-        col1 = self.col1
-        col2 = self.col2
-        col3 = self.col3
-        row0 = self.row0
-        row1 = self.row1
+        c0 = self.col0
+        c1 = self.col1
+        c2 = self.col2
+        c3 = self.col3
+        c4 = self.col4
+        r0 = self.row0
+        r1 = self.row1
         squad_keys = list(sim.squads.keys())
 
-        self.draw_field(sim, offset_x=col0, offset_y=row0)
+        self.draw_field(sim, offset_x=c0, offset_y=r0)
         red_key = squad_keys[0] if len(squad_keys) > 0 else 'RED'
         blue_key = squad_keys[1] if len(squad_keys) > 1 else 'BLUE'
-        self.draw_memory(sim.squads[red_key].map, offset_x=col1, offset_y=row0,
+        self.draw_memory(sim.squads[red_key].map, offset_x=c1, offset_y=r0,
                          ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE,
                          medic_positions={ag.pos for ag in sim.squads[red_key].agents if ag.agent_class == "Medic"},
                          sim_agents=sim.squads[red_key].agents)
-        self.draw_memory(sim.squads[blue_key].map, offset_x=col0, offset_y=row1,
+        self.draw_memory(sim.squads[blue_key].map, offset_x=c0, offset_y=r1,
                          ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED,
                          medic_positions={ag.pos for ag in sim.squads[blue_key].agents if ag.agent_class == "Medic"},
                          sim_agents=sim.squads[blue_key].agents)
-        self.draw_text_panel("Отряд " + red_key, sim.squads[red_key].get_logs(), offset_x=col2, offset_y=row0,
+        self.draw_text_panel("Отряд " + red_key, sim.squads[red_key].get_logs(), offset_x=c2, offset_y=r0,
                              title_color=COLOR_AGENT_RED, width=self.panel_width,
                              panel_key="logs_red")
-        self.draw_text_panel("Отряд " + blue_key, sim.squads[blue_key].get_logs(), offset_x=col2, offset_y=row1,
+        self.draw_text_panel("Отряд " + blue_key, sim.squads[blue_key].get_logs(), offset_x=c2, offset_y=r1,
                              title_color=COLOR_AGENT_BLUE, width=self.panel_width,
                              panel_key="logs_blue")
         self.draw_text_panel("Метрики " + red_key, sim.squads[red_key].metrics_collector.get_text_metrics(),
-                             offset_x=col3, offset_y=row0, title_color=COLOR_AGENT_RED, width=self.panel_width,
+                             offset_x=c3, offset_y=r0, title_color=COLOR_AGENT_RED, width=self.panel_width,
                              panel_key="metrics_red")
         self.draw_text_panel("Метрики " + blue_key, sim.squads[blue_key].metrics_collector.get_text_metrics(),
-                             offset_x=col3, offset_y=row1, title_color=COLOR_AGENT_BLUE, width=self.panel_width,
+                             offset_x=c3, offset_y=r1, title_color=COLOR_AGENT_BLUE, width=self.panel_width,
                              panel_key="metrics_blue")
+        all_messages = []
+        for sq_name, sq in sim.squads.items():
+            history = sq.communication_channel.get_history()
+            for msg in history[-20:]:
+                prefix = "[" + sq_name + "] "
+                if msg["type"] == "order":
+                    all_messages.append(prefix + "ПРИКАЗ " + msg["from"] + " -> " + msg["to"] + ": " + str(msg["content"])[:60])
+                else:
+                    all_messages.append(prefix + "ОТЧЕТ " + msg["from"] + ": " + str(msg["content"])[:60])
+        all_messages.reverse()
+        self.draw_text_panel("История сообщений", all_messages, offset_x=c4, offset_y=r0,
+                             title_color=COLOR_TEXT, width=self.panel_width, height=self.field_height * 2,
+                             panel_key="messages")
         pygame.display.flip()
 
     async def run_async_visualization(self, sim):
@@ -301,6 +308,7 @@ class Visualizator:
             ("logs_blue", self.col2, self.row1, self.panel_width, self.panel_height),
             ("metrics_red", self.col3, self.row0, self.panel_width, self.panel_height),
             ("metrics_blue", self.col3, self.row1, self.panel_width, self.panel_height),
+            ("messages", self.col4, self.row0, self.panel_width, self.field_height * 2),
         ]
         for key, ox, oy, w, h in panels:
             if ox <= mx <= ox + w and oy <= my <= oy + h:

@@ -55,21 +55,19 @@ def create_move_tool(agent,squad,map,max_step=1):
     
     return move_to_cell
 
-def create_send_report_tool(agent,squad):
+def create_send_report_tool(agent, squad, channel):
     @tool
-    def send_report(report: str,is_completed: bool):
+    def send_report(report: str, is_completed: bool):
         """
-        Инструмент для отправко отчета командиру
-        Принимает отчет в формате строки и булевый флаг, отвечающий за то, был ли выполене приказ
+        Инструмент для отправки отчета командиру через канал связи.
+        Принимает отчет в формате строки и булевый флаг, отвечающий за то, был ли выполнен приказ.
         """
-        commander = getattr(agent, "commander", None)
-        if commander is not None and hasattr(commander, "reports"):
-            commander.reports[agent.name] = report
+        channel.send_report(agent, report, is_completed)
         if is_completed:
             squad.metrics_collector.true_orders += 1
         else:
             squad.metrics_collector.false_orders += 1
-        return "Отчет отправлен"
+        return "Отчет передан через канал связи."
     return send_report
 
 def create_heal_agent_tool(agent,squad):
@@ -101,7 +99,7 @@ def create_heal_agent_tool(agent,squad):
             squad.metrics_collector.false_heal += 1
             return "Цель слишком далеко: лечение возможно только на расстоянии 1 клетки"
 
-        max_hp = 4
+        max_hp = agent.max_hp
         if target_agent.hp >= max_hp:
             squad.metrics_collector.false_heal += 1
             return f"У агента {target_agent.name} уже полное HP ({target_agent.hp})"
@@ -112,11 +110,11 @@ def create_heal_agent_tool(agent,squad):
 
     return heal_agent
 
-def create_give_order_tool(commander_name, squad):
+def create_give_order_tool(commander_name, squad, channel):
     @tool
     def give_order(name: str, order: str) -> str:
         """
-        Инструмент для выдачи приказа агенту.
+        Инструмент для выдачи приказа агенту через канал связи.
         Принимает имя агента и текст приказа (целевая точка или маршрут).
         """
         if name == commander_name:
@@ -128,8 +126,7 @@ def create_give_order_tool(commander_name, squad):
                 break
         if target_agent is None:
             return f"Агент {name} не найден в отряде."
-        target_agent.order = order
-        return f"Приказ для {name} отдан: {order}"
+        return channel.send_order(target_agent, name, order)
     return give_order
 
 def create_shoot_enemy_tool(agent,squad,simulation,maxdist):

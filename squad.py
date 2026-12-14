@@ -2,6 +2,7 @@ from agents import agentsai
 from agents import agentsalg
 from metrics import MetricsCollectorAI, MetricsCollectorAlg
 from map.memorymap import MemoryMap
+from communication import CommunicationChannel, AlgCommunicationChannel
 
 
 class Squad():
@@ -10,16 +11,14 @@ class Squad():
         self.sim = sim
         self.map = MemoryMap(len(sim.map))
         self.logs = []
+        self.communication_channel = CommunicationChannel(sim)
 
     def get_logs(self):
         logs = []
         for ag in self.agents:
             logs.append("Имя: " + ag.name)
             logs.append("Позиция: " + str(ag.pos))
-            logs.append("Приказ: " + str(getattr(ag, "order", "Нет приказа")))
             logs.append("HP: " + str(ag.hp))
-            reports = getattr(self.commander, "reports", {})
-            logs.append("Отчет: " + str(reports.get(ag.name, "Нет отчета")))
             logs.append("")
         logs += self.logs
         return logs
@@ -30,8 +29,22 @@ class Squad():
     async def step(self):
         self.metrics_collector.start_step()
         self.expire_markers(getattr(self.sim, "step_num", 0))
-        for a in list(self.agents):
-            await a.make_decision()
+
+        for a in self.agents:
+            a.action_taken = False
+
+        max_iterations = len(self.agents) * 5
+        iteration = 0
+        while iteration < max_iterations:
+            iteration += 1
+            all_done = True
+            for a in list(self.agents):
+                if not a.action_taken:
+                    all_done = False
+                    await a.make_decision()
+            if all_done:
+                break
+
         self.metrics_collector.end_step()
 
     def kill_agent(self, name):
@@ -45,9 +58,11 @@ class Squad():
                 break
         if agent_to_remove is None:
             return False
-        commander = getattr(self, "commander", None)
-        if commander is not None and hasattr(commander, "reports"):
-            commander.reports[name] = f"Убит в {agent_to_remove.pos}"
+        self.communication_channel.send_report(
+            agent_to_remove,
+            f"Убит в {agent_to_remove.pos}",
+            False
+        )
         self.agents.remove(agent_to_remove)
         self.metrics_collector.dead_agents += 1
         return True
@@ -68,23 +83,20 @@ class SquadAI(Squad):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAI(self)
         self.llm = llm
-        self.commander = None
-        self.commander = agentsai.AgentCommander(llm, max_context, commander_start_pos[0], squad_name + " Commander", self, sim)
-        recons = [agentsai.AgentRecon(llm, max_context, recons_start_pos[i], squad_name + " Recon" + str(i), self, sim) for i in range(len(recons_start_pos))]
-        assaults = [agentsai.AgentAssault(llm, max_context, assault_start_pos[i], squad_name + " Assault" + str(i), self, sim) for i in range(len(assault_start_pos))]
-        medics = [agentsai.AgentMedic(llm, max_context, medic_start_pos[i], squad_name + " Medic" + str(i), self, sim) for i in range(len(medic_start_pos))]
+        self.commander = agentsai.AgentCommander(llm, max_context, commander_start_pos[0], squad_name + " Commander", self, sim, self.communication_channel)
+        recons = [agentsai.AgentRecon(llm, max_context, recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
+        assaults = [agentsai.AgentAssault(llm, max_context, assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
+        medics = [agentsai.AgentMedic(llm, max_context, medic_start_pos[i], squad_name + " Medic" + str(i), self, sim, self.communication_channel) for i in range(len(medic_start_pos))]
         self.agents = recons + assaults + medics + [self.commander]
-        self.commander.init_reports()
 
 
 class SquadAlg(Squad):
     def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAlg(self)
-        self.commander = None
-        self.commander = agentsalg.AgentCommander(commander_start_pos[0], squad_name + " Commander", self, sim)
-        recons = [agentsalg.AgentRecon(recons_start_pos[i], squad_name + " Recon" + str(i), self, sim) for i in range(len(recons_start_pos))]
-        assaults = [agentsalg.AgentAssault(assault_start_pos[i], squad_name + " Assault" + str(i), self, sim) for i in range(len(assault_start_pos))]
-        medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim) for i in range(len(medic_start_pos))]
+        self.communication_channel = AlgCommunicationChannel(sim)
+        self.commander = agentsalg.AgentCommander(commander_start_pos[0], squad_name + " Commander", self, sim, self.communication_channel)
+        recons = [agentsalg.AgentRecon(recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
+        assaults = [agentsalg.AgentAssault(assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
+        medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim, self.communication_channel) for i in range(len(medic_start_pos))]
         self.agents = recons + assaults + medics + [self.commander]
-        self.commander.init_reports()
