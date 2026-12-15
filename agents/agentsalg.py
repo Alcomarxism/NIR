@@ -1,4 +1,5 @@
 import asyncio
+import time
 from map import maptools
 from agents import action_tools
 
@@ -47,6 +48,7 @@ class AgentFSMBase:
         self.state = new_state
         self.state_data = data or {}
         self.action_taken = False
+        self.squad.metrics_collector.record_fsm_transition()
 
     def get_all_enemies(self):
         result = []
@@ -169,10 +171,13 @@ class AgentFSMBase:
         pass
 
     async def make_decision(self):
+        start_plan = time.perf_counter()
         await asyncio.sleep(0)
 
         if self.hp <= 2 and self.state != STATE_RETREATING:
             self.transition_to(STATE_RETREATING, {})
+
+        self.squad.metrics_collector.record_state_step(self.state)
 
         if self.state == STATE_IDLE:
             await self._handle_idle()
@@ -189,7 +194,13 @@ class AgentFSMBase:
         elif self.state == STATE_BUILDING:
             await self._handle_building()
 
-        self.squad.metrics_collector.true_response += 1
+        plan_ms = (time.perf_counter() - start_plan) * 1000.0
+        self.squad.metrics_collector.record_planning_time(plan_ms)
+
+        if self.action_taken:
+            self.squad.metrics_collector.true_response += 1
+        else:
+            self.squad.metrics_collector.false_response += 1
 
 
 class AgentCommander(AgentFSMBase):

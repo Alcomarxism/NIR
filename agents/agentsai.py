@@ -30,6 +30,7 @@ class AgentBase():
                 break
             except Exception as e:
                 print(f"Ошибка при запросе к LLM (попытка {attempt+1}): {e}")
+                self.metrics_collector.record_llm_retry()
         return response
 
     def _record_tokens(self, response):
@@ -116,11 +117,6 @@ class AgentSolder(AgentBase):
 
     def _build_current_human_msg(self) -> HumanMessage:
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_message(
-            self,
-            self.squad.commander.name,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}, Приказ: {self.order}",
-        )
         all_agents = self.channel.get_all_agents_state()
         inbox = self.channel.get_inbox(self.name)
         return HumanMessage(f"""Текущее состояние на ходу:
@@ -178,6 +174,7 @@ class AgentCommander(AgentSolder):
 Используй send_message_broadcast(message) для отправки сообщения всем агентам сразу.
 Используй wait() если хочешь пропустить ход.
 После отправки сообщения ход переходит к получателю (или всем получателям по очереди).
+В начале каждого хода обязательно отправь свой статус (позиция, HP, текущее действие) через send_message или send_message_broadcast.
 
 Требования к ответу:
 1. Опиши текстом общую стратегию распределения группы на этот ход, включая позиционирование на укрытиях.
@@ -189,11 +186,6 @@ class AgentCommander(AgentSolder):
 
     def _build_current_human_msg(self) -> HumanMessage:
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_message(
-            self,
-            self.squad.commander.name,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-        )
         all_agents = self.channel.get_all_agents_state()
         frontiers = self.squad.map.get_frontier()
         enemies = self.squad.map.get_all_enemies()
@@ -227,7 +219,8 @@ class AgentCommander(AgentSolder):
 class AgentRecon(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
-        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.move_range = 2
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, self.move_range)
         self.send_message = action_tools.create_send_message_tool(self, squad, channel)
         self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
         self.wait_tool = action_tools.create_wait_tool(self)
@@ -260,6 +253,7 @@ class AgentRecon(AgentSolder):
             - `send_message(to_agent_name, message)` - отправить сообщение агенту.
             - `send_message_broadcast(message)` - отправить сообщение всем агентам.
             - `wait()` - пропустить ход.
+            В начале каждого хода обязательно отправь свой статус (позиция, HP, текущее действие) через `send_message` или `send_message_broadcast`.
 
             """,
         )
@@ -304,6 +298,7 @@ class AgentAssault(AgentSolder):
             - `send_message(to_agent_name, message)` - отправить сообщение агенту.
             - `send_message_broadcast(message)` - отправить сообщение всем агентам.
             - `wait()` - пропустить ход.
+            В начале каждого хода обязательно отправь свой статус (позиция, HP, текущее действие) через `send_message` или `send_message_broadcast`.
 
             """,
         )
@@ -347,6 +342,7 @@ class AgentMedic(AgentSolder):
             - `send_message(to_agent_name, message)` - отправить сообщение агенту.
             - `send_message_broadcast(message)` - отправить сообщение всем агентам.
             - `wait()` - пропустить ход.
+            В начале каждого хода обязательно отправь свой статус (позиция, HP, текущее действие) через `send_message` или `send_message_broadcast`.
 
             """.format(max_hp=self.max_hp),
         )
@@ -394,6 +390,7 @@ class AgentEngineer(AgentSolder):
             - `send_message(to_agent_name, message)` - отправить сообщение агенту.
             - `send_message_broadcast(message)` - отправить сообщение всем агентам.
             - `wait()` - пропустить ход.
+            В начале каждого хода обязательно отправь свой статус (позиция, HP, текущее действие) через `send_message` или `send_message_broadcast`.
 
             """,
         )

@@ -20,6 +20,9 @@ class MetricsCollectorBase:
         self.map_pr = 0
         self.true_response = 0
         self.false_response = 0
+        self.target_hold_steps = 0
+        self.cover_contacts = 0
+        self.useless_steps = 0
 
     def update_map_pr(self):
         dsc = 0
@@ -38,6 +41,16 @@ class MetricsCollectorBase:
         self.update_map_pr()
         self.num_steps += 1
 
+    def record_target_hold(self, is_holding):
+        if is_holding:
+            self.target_hold_steps += 1
+
+    def record_cover_contact(self):
+        self.cover_contacts += 1
+
+    def record_useless_step(self):
+        self.useless_steps += 1
+
     def get_text_metrics(self):
         tm = []
         tm.append("Шаг моделирования: %i" % self.num_steps)
@@ -48,6 +61,12 @@ class MetricsCollectorBase:
         tm.append("Процент успешно выполненных приказов: %.2f%%" % (0 if self.true_orders + self.false_orders == 0 else self.true_orders / (self.true_orders + self.false_orders) * 100))
         tm.append("Процент успешного лечения: %.2f%%" % (0 if self.true_heal + self.false_heal == 0 else self.true_heal / (self.true_heal + self.false_heal) * 100))
         tm.append("Процент исследованной карты: %.2f%%" % (self.map_pr * 100))
+        tm.append("Шагов под контролем цели: %i" % self.target_hold_steps)
+        tm.append("Контактов с укрытием (COVER): %i" % self.cover_contacts)
+        tm.append("Бесполезных шагов: %i" % self.useless_steps)
+        survivors = [ag for ag in self.squad.agents if ag.hp > 0]
+        avg_hp = sum(ag.hp for ag in survivors) / len(survivors) if survivors else 0
+        tm.append("Средний HP выживших: %.2f" % avg_hp)
         tm.append("Потеряно агентов: %i" % self.dead_agents)
         tm.append("Противников ликвидировано: %i" % self.enemies_killed)
         return tm
@@ -60,6 +79,9 @@ class MetricsCollectorAI(MetricsCollectorBase):
         self.total_completion_tokens = 0
         self.total_tokens = 0
         self.total_llm_calls = 0
+        self.llm_retries = 0
+        self.coordination_messages = 0
+        self.coordination_effective = 0
 
     def record_tokens(self, info):
         if not isinstance(info, dict):
@@ -72,11 +94,59 @@ class MetricsCollectorAI(MetricsCollectorBase):
         self.total_tokens += total_tokens
         self.total_llm_calls += 1
 
+    def record_llm_retry(self):
+        self.llm_retries += 1
+
+    def record_coordination_message(self, effective=False):
+        self.coordination_messages += 1
+        if effective:
+            self.coordination_effective += 1
+
     def get_text_metrics(self):
         tm = super().get_text_metrics()
         tm.insert(1, "Среднее количество токенов, затраченное на шаг:  %.2f" % (0 if self.num_steps == 0 else self.total_tokens / self.num_steps))
+        tm.insert(2, "Вызовов LLM на шаг: %.2f" % (0 if self.num_steps == 0 else self.total_llm_calls / self.num_steps))
+        tm.insert(3, "Повторов запроса к LLM: %i" % self.llm_retries)
+        tm.append("Сообщений координации: %i" % self.coordination_messages)
+        tm.append("Эффективных сообщений координации: %i" % self.coordination_effective)
         return tm
 
 
 class MetricsCollectorAlg(MetricsCollectorBase):
-    pass
+    def __init__(self, squad):
+        super().__init__(squad)
+        self.planning_time_ms = 0.0
+        self.pathfinding_calls = 0
+        self.fsm_transitions = 0
+        self.state_steps = {}
+
+    def start_step(self):
+        super().start_step()
+        from map import maptools
+        maptools.reset_pathfinding_calls()
+
+    def end_step(self):
+        super().end_step()
+        from map import maptools
+        self.pathfinding_calls += maptools.get_pathfinding_calls()
+
+    def record_planning_time(self, ms):
+        self.planning_time_ms += ms
+
+    def record_pathfinding_call(self):
+        self.pathfinding_calls += 1
+
+    def record_fsm_transition(self):
+        self.fsm_transitions += 1
+
+    def record_state_step(self, state_name):
+        self.state_steps[state_name] = self.state_steps.get(state_name, 0) + 1
+
+    def get_text_metrics(self):
+        tm = super().get_text_metrics()
+        tm.insert(1, "Время планирования на шаг: %.2f мс" % (0 if self.num_steps == 0 else self.planning_time_ms / self.num_steps))
+        tm.insert(2, "Вызовов поиска пути на шаг: %.2f" % (0 if self.num_steps == 0 else self.pathfinding_calls / self.num_steps))
+        tm.append("Переходов состояний FSM: %i" % self.fsm_transitions)
+        state_info = ", ".join("%s:%i" % (k, v) for k, v in sorted(self.state_steps.items()))
+        tm.append("Шаги по состояниям: %s" % state_info)
+        return tm

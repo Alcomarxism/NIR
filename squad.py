@@ -53,6 +53,13 @@ class Squad():
 
         self.metrics_collector.end_step()
 
+        target = self.map.get_target()
+        if target is not None:
+            for ag in self.agents:
+                if ag.pos == target:
+                    self.metrics_collector.record_target_hold(True)
+                    break
+
     def kill_agent(self, name):
         agent_to_remove = None
         for ag in self.agents:

@@ -145,12 +145,8 @@ class Visualizator:
             class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else "Е" if cls == "Engineer" else ""
             self.draw_agent(pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
-    def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED,
-                    enemy_color=COLOR_AGENT_BLUE, medic_positions=None,
-                    sim_agents=None):
+    def draw_memory(self, memory, offset_x=0, offset_y=0):
         cell_size = self.cell_size
-        medic_positions = medic_positions or set()
-        sim_agents = sim_agents or []
         for r in range(len(memory)):
             for c in range(len(memory)):
                 rect = pygame.Rect(offset_x + c * cell_size, offset_y + r * cell_size, cell_size, cell_size)
@@ -251,14 +247,8 @@ class Visualizator:
         self.draw_field(sim, offset_x=c0, offset_y=r0)
         red_key = squad_keys[0] if len(squad_keys) > 0 else 'RED'
         blue_key = squad_keys[1] if len(squad_keys) > 1 else 'BLUE'
-        self.draw_memory(sim.squads[red_key].map, offset_x=c1, offset_y=r0,
-                         ally_color=COLOR_AGENT_RED, enemy_color=COLOR_AGENT_BLUE,
-                         medic_positions={ag.pos for ag in sim.squads[red_key].agents if ag.agent_class == "Medic"},
-                         sim_agents=sim.squads[red_key].agents)
-        self.draw_memory(sim.squads[blue_key].map, offset_x=c0, offset_y=r1,
-                         ally_color=COLOR_AGENT_BLUE, enemy_color=COLOR_AGENT_RED,
-                         medic_positions={ag.pos for ag in sim.squads[blue_key].agents if ag.agent_class == "Medic"},
-                         sim_agents=sim.squads[blue_key].agents)
+        self.draw_memory(sim.squads[red_key].map, offset_x=c1, offset_y=r0)
+        self.draw_memory(sim.squads[blue_key].map, offset_x=c0, offset_y=r1)
         self.draw_text_panel("Отряд " + red_key, sim.squads[red_key].get_logs(), offset_x=c2, offset_y=r0,
                              title_color=COLOR_AGENT_RED, width=self.panel_width,
                              panel_key="logs_red")

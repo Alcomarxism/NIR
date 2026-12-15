@@ -1,5 +1,17 @@
 from collections import deque
 
+_bfs_path_calls = 0
+
+
+def reset_pathfinding_calls():
+    global _bfs_path_calls
+    _bfs_path_calls = 0
+
+
+def get_pathfinding_calls():
+    global _bfs_path_calls
+    return _bfs_path_calls
+
 
 def get_frontier(mp):
     frontier = []
@@ -72,6 +84,8 @@ def find_dangerous_cells(mp, pos, radius=None):
     return dangerous
 
 def bfs_path(map, start, target, blocked=None):
+    global _bfs_path_calls
+    _bfs_path_calls += 1
     if blocked is None:
         blocked = set()
     if start == target:
@@ -137,3 +151,4 @@ def has_line_of_sight(grid, r0, c0, r1, c1):
         if e2 < dr:
             err += dr
             curr_c += sc
+    return False

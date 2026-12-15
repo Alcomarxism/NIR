@@ -39,6 +39,7 @@ def create_wait_tool(agent):
         Агент не выполняет никаких действий и ход передаётся дальше.
         """
         agent.action_taken = True
+        agent.squad.metrics_collector.record_useless_step()
         return "Ход пропущен."
     return wait
 
@@ -62,9 +63,12 @@ def create_move_tool(agent, squad, map, max_step=1):
         if (x, y) != agent.pos and (x, y) not in occupied_cells and can_reach(map, agent.pos, (x, y), max_step, occupied_cells):
             agent.pos = (x, y)
             squad.metrics_collector.true_move += 1
+            if map[x][y] == "COVER":
+                squad.metrics_collector.record_cover_contact()
             return "Успешный шаг."
         else:
             squad.metrics_collector.false_move += 1
+            squad.metrics_collector.record_useless_step()
             return "Ошибка, шаг невозможен"
 
     return move_to_cell
@@ -77,7 +81,13 @@ def create_send_message_tool(agent, squad, channel):
         Инструмент для отправки сообщения другому агенту.
         Принимает имя получателя и текст сообщения.
         """
-        return channel.send_message(agent, to_agent_name, message)
+        result = channel.send_message(agent, to_agent_name, message)
+        squad.metrics_collector.record_coordination_message(effective=(result.startswith("Сообщение отправлено")))
+        if result.startswith("Сообщение отправлено"):
+            squad.metrics_collector.true_orders += 1
+        else:
+            squad.metrics_collector.false_orders += 1
+        return result
     return send_message
 
 
@@ -88,7 +98,13 @@ def create_send_message_broadcast_tool(agent, squad, channel):
         Инструмент для отправки сообщения всем агентам сразу.
         Принимает текст сообщения.
         """
-        return channel.send_message_broadcast(agent, message)
+        result = channel.send_message_broadcast(agent, message)
+        squad.metrics_collector.record_coordination_message(effective=(result.startswith("Сообщение отправлено")))
+        if result.startswith("Сообщение отправлено"):
+            squad.metrics_collector.true_orders += 1
+        else:
+            squad.metrics_collector.false_orders += 1
+        return result
     return send_message_broadcast
 
 
@@ -101,15 +117,10 @@ def create_heal_agent_tool(agent, squad):
         Лечит на 1 HP на расстоянии не более 1 клетки.
         """
         target_pos = (x, y)
-        sim = getattr(agent, "sim", None)
-        squads = sim.squads.values() if sim is not None else [squad]
         target_agent = None
-        for sq in squads:
-            for ag in sq.agents:
-                if ag is not agent and ag.pos == target_pos:
-                    target_agent = ag
-                    break
-            if target_agent is not None:
+        for ag in squad.agents:
+            if ag is not agent and ag.pos == target_pos:
+                target_agent = ag
                 break
 
         if target_agent is None:
