@@ -11,9 +11,11 @@ class MemoryMap(GridBase):
     def get_frontier(self):
         return maptools.get_frontier(self.grid)
 
-    def get_all_enemies(self):
+    def get_all_enemies(self, squad_name=None):
         result = []
         for name, info in self.agents_positions.items():
+            if squad_name is not None and info["squad"] == squad_name:
+                continue
             result.append((name, info["pos"]))
         return result
 
@@ -58,6 +60,8 @@ class MemoryMap(GridBase):
                         self.grid[nr][nc] = "WALL"
                     elif cell == "EMPTY":
                         self.grid[nr][nc] = "EMPTY"
+                    elif cell == "COVER":
+                        self.grid[nr][nc] = "COVER"
                     else:
                         self.grid[nr][nc] = cell
                     self.markers[(nr, nc)] = step_num

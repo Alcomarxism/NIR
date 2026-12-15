@@ -79,7 +79,7 @@ class Squad():
 
 
 class SquadAI(Squad):
-    def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos, llm, max_context):
+    def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos, engineer_start_pos, llm, max_context):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAI(self)
         self.llm = llm
@@ -87,11 +87,12 @@ class SquadAI(Squad):
         recons = [agentsai.AgentRecon(llm, max_context, recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
         assaults = [agentsai.AgentAssault(llm, max_context, assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
         medics = [agentsai.AgentMedic(llm, max_context, medic_start_pos[i], squad_name + " Medic" + str(i), self, sim, self.communication_channel) for i in range(len(medic_start_pos))]
-        self.agents = recons + assaults + medics + [self.commander]
+        engineers = [agentsai.AgentEngineer(llm, max_context, engineer_start_pos[i], squad_name + " Engineer" + str(i), self, sim, self.communication_channel) for i in range(len(engineer_start_pos))]
+        self.agents = recons + assaults + medics + engineers + [self.commander]
 
 
 class SquadAlg(Squad):
-    def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos):
+    def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos, engineer_start_pos):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAlg(self)
         self.communication_channel = AlgCommunicationChannel(sim)
@@ -99,4 +100,5 @@ class SquadAlg(Squad):
         recons = [agentsalg.AgentRecon(recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
         assaults = [agentsalg.AgentAssault(assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
         medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim, self.communication_channel) for i in range(len(medic_start_pos))]
-        self.agents = recons + assaults + medics + [self.commander]
+        engineers = [agentsalg.AgentEngineer(engineer_start_pos[i], squad_name + " Engineer" + str(i), self, sim, self.communication_channel) for i in range(len(engineer_start_pos))]
+        self.agents = recons + assaults + medics + engineers + [self.commander]

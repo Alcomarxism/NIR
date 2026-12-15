@@ -15,12 +15,11 @@ MAX_CONTEXT_BLUE = 3
 class Simulation():
     def __init__(self):
         self.map = Field()
-        self.map[7][7] = "TARGET"
         self.step_num = 0
         self.is_finished = False
         self.squads={
-            "RED":squad.SquadAI(self,"RED", [(1,3),(3,1)], [(1,1),(3,3)], [(2,1)], [(2,2)], LLM_RED,MAX_CONTEXT_RED),
-            "BLUE": squad.SquadAlg(self,"BLUE",[(13,11),(11,13)], [(13,13),(11,11)], [(12,13)], [(13,12)])
+            "RED":squad.SquadAI(self,"RED", [(1,4),(4,1)], [(2,1),(1,2)], [(2,2)], [(1,1)], [(3,3)], LLM_RED,MAX_CONTEXT_RED),
+            "BLUE": squad.SquadAlg(self,"BLUE",[(16,19),(19,16)], [(18,19),(19,18)], [(18,18)], [(19,19)], [(17,17)])
         }
     
     async def step(self,step_num):

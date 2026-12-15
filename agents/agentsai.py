@@ -2,7 +2,6 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.chat_history import InMemoryChatMessageHistory
 from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 import json
-from agents import communication_tools
 from agents import action_tools
 
 
@@ -136,7 +135,7 @@ class AgentSolder(AgentBase):
 
 class AgentCommander(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
-        self.give_order_tool = communication_tools.create_give_order_tool(name, squad, channel)
+        self.give_order_tool = action_tools.create_give_order_tool(self, squad, channel)
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
         self.max_hp = 4
         self.hp = self.max_hp
@@ -207,7 +206,7 @@ class AgentRecon(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
@@ -236,7 +235,7 @@ class AgentAssault(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
         self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, squad.sim, 3)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
@@ -267,7 +266,7 @@ class AgentMedic(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = communication_tools.create_send_report_tool(self, squad, channel)
+        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
         self.heal_agent_tool = action_tools.create_heal_agent_tool(self, squad)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
@@ -291,3 +290,39 @@ class AgentMedic(AgentSolder):
             """.format(max_hp=self.max_hp),
         )
         super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Medic", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.heal_agent_tool, self.open_door_tool])
+
+
+class AgentEngineer(AgentSolder):
+    def __init__(self, llm, max_context, pos, name, squad, sim, channel):
+        self.max_hp = 4
+        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
+        self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
+        self.place_door_tool = action_tools.create_place_door_tool(self, squad, sim.map)
+        self.place_cover_tool = action_tools.create_place_cover_tool(self, squad, sim.map)
+        prompt = PromptTemplate(
+            template="""
+            Ты - инженер в лабиринте.
+            Ты можешь перемещаться только на соседние клетки (изменять x или y на ±1), используя инструмент `move_to_cell`.
+            Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
+
+            Твои задачи:
+            1. Выполнять приказы командира, перемещаясь по указанным точкам.
+            2. Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
+            3. Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
+            4. Ты можешь ставить двери инструментом `place_door(x, y)` на пустую клетку на расстоянии 1 клетки.
+            5. Ты можешь ставить укрытия инструментом `place_cover(x, y)` на пустую клетку на расстоянии 1 клетки.
+            6. Укрытие дает двойную защиту от стрельбы агенту, стоящему на нем.
+            7. После выполнения любого действия всегда отправляй отчет через `send_report`.
+
+            Инструменты:
+            - `move_to_cell(x, y)` - переместиться на соседние координаты.
+            - `open_door(x, y)` - открыть закрытую дверь на расстоянии 1 клетки.
+            - `place_door(x, y)` - поставить дверь на пустую клетку на расстоянии 1 клетки.
+            - `place_cover(x, y)` - поставить укрытие на пустую клетку на расстоянии 1 клетки.
+            - `send_report(report, is_completed)` - отправить отчет командиру.
+
+            """,
+        )
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Engineer", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.open_door_tool, self.place_door_tool, self.place_cover_tool])
+

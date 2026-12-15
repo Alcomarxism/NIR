@@ -2,13 +2,14 @@ import asyncio
 import pygame
 import textwrap
 
-COLOR_FOG = (30, 30, 30)
-COLOR_EMPTY = (230, 230, 230)
-COLOR_WALL = (70, 70, 70)
+COLOR_FOG = (128, 128, 128)
+COLOR_EMPTY = (255, 255, 255)
+COLOR_WALL = (0, 0, 0)
 COLOR_DOOR = (139, 69, 19)
+COLOR_COVER = (0, 128, 0)
 COLOR_AGENT_RED = (255, 0, 0)
 COLOR_AGENT_BLUE = (0, 0, 255)
-COLOR_TARGET = (0, 255, 0)
+COLOR_TARGET = (255, 215, 0)
 COLOR_GRID = (100, 100, 100)
 COLOR_TEXT_BG = (20, 20, 20)
 COLOR_TEXT = (220, 220, 220)
@@ -127,6 +128,8 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
                 elif cell_type == "DOOR":
                     pygame.draw.rect(self.screen, COLOR_DOOR, rect)
+                elif cell_type == "COVER":
+                    pygame.draw.rect(self.screen, COLOR_COVER, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 else:
@@ -136,10 +139,10 @@ class Visualizator:
         red_key = squad_keys[0] if len(squad_keys) > 0 else 'RED'
         blue_key = squad_keys[1] if len(squad_keys) > 1 else 'BLUE'
         for cls, pos in sim.squads[red_key].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else ""
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else "Е" if cls == "Engineer" else ""
             self.draw_agent(pos, COLOR_AGENT_RED, offset_x, offset_y, class_label)
         for cls, pos in sim.squads[blue_key].get_agents_pos():
-            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else ""
+            class_label = "R" if cls == "Recon" else "A" if cls == "Assault" else "М" if cls == "Medic" else "С" if cls == "Commander" else "Е" if cls == "Engineer" else ""
             self.draw_agent(pos, COLOR_AGENT_BLUE, offset_x, offset_y, class_label)
 
     def draw_memory(self, memory, offset_x=0, offset_y=0, ally_color=COLOR_AGENT_RED,
@@ -158,6 +161,8 @@ class Visualizator:
                     pygame.draw.rect(self.screen, COLOR_WALL, rect)
                 elif cell_type == "DOOR":
                     pygame.draw.rect(self.screen, COLOR_DOOR, rect)
+                elif cell_type == "COVER":
+                    pygame.draw.rect(self.screen, COLOR_COVER, rect)
                 elif cell_type == "TARGET":
                     pygame.draw.rect(self.screen, COLOR_TARGET, rect)
                 else:
