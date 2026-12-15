@@ -70,7 +70,7 @@ class AgentBase():
                     else:
                         tool_result = tool.invoke(tool_call["args"])
                     self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
-                    if tool_call["name"] in ("move_to_cell", "shoot_enemy", "heal_agent", "open_door"):
+                    if tool_call["name"] in ("move_to_cell", "shoot_enemy", "heal_agent", "open_door", "send_message", "send_message_broadcast", "wait", "give_order", "place_door", "place_cover"):
                         self.action_taken = True
             self.metrics_collector.true_response += 1
         except Exception as e:
@@ -100,8 +100,12 @@ class AgentSolder(AgentBase):
     def _get_tool(self, name: str):
         if name == "move_to_cell":
             return self.move_tool
-        if name == "send_report":
-            return self.send_report
+        if name == "send_message":
+            return self.send_message
+        if name == "send_message_broadcast":
+            return self.send_message_broadcast
+        if name == "wait":
+            return self.wait_tool
         if name == "shoot_enemy" and hasattr(self, "shoot_enemy"):
             return self.shoot_enemy
         if name == "heal_agent" and hasattr(self, "heal_agent_tool"):
@@ -112,68 +116,83 @@ class AgentSolder(AgentBase):
 
     def _build_current_human_msg(self) -> HumanMessage:
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
+        self.channel.send_message(
             self,
+            self.squad.commander.name,
             f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}, Приказ: {self.order}",
-            False
         )
         all_agents = self.channel.get_all_agents_state()
-        my_state = self.channel.get_agent_state(self.name)
+        inbox = self.channel.get_inbox(self.name)
         return HumanMessage(f"""Текущее состояние на ходу:
         - Текущая позиция: {self.pos}
         - Поле зрения: {json.dumps(self.squad.map.get_view(self.pos))}
         - Враги в поле зрения: {json.dumps(self.squad.map.get_enemies_in_radius(self.pos))}
         - Уровень опасности клеток: {json.dumps(self.squad.map.find_dangerous_cells(self.pos))}
-        - Текущий приказ от командира: {self.channel.get_order(self.name)}
+        - Текущие сообщения от командира: {json.dumps(self.channel.get_inbox(self.name))}
         - HP: {self.hp}
         - Состояние всех агентов (через канал связи): {json.dumps(all_agents)}
+        - Входящие сообщения: {json.dumps(inbox)}
         Оцени обстановку и выполни подходящее действие.""")
 
     def _post_handle_response(self):
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
+        self.channel.clear_inbox(self.name)
 
 
 class AgentCommander(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.give_order_tool = action_tools.create_give_order_tool(self, squad, channel)
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
+        self.send_message = action_tools.create_send_message_tool(self, squad, channel)
+        self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
+        self.wait_tool = action_tools.create_wait_tool(self)
         self.max_hp = 4
         self.hp = self.max_hp
         self.prompt = PromptTemplate(
             template="""Ты - командир отряда. Твоя цель - найти цель TARGET на карте и удерживать её.
 
-            В твоем распоряжении 4 класса агентов:
-            - Recon (разведчик) - может пройти до 2 клеток за ход, исследует карту, отступает при встрече с врагом.
-            - Assault (штурмовик) - ходит на 1 клетку за ход, стреляет по врагам на расстоянии до 3 клеток.
-            - Medic (медик) - ходит на 1 клетку за ход, лечит союзников с HP < {max_hp} на расстоянии 1 клетки.
-            - Commander (ты) - ходит на 1 клетку за ход, координирует отряд.
+Типы клеток на карте:
+- EMPTY - пустая клетка, можно проходить.
+- WALL - стена, нельзя проходить и стрелять сквозь неё.
+- DOOR - закрытая дверь, нельзя проходить пока не открыта.
+- COVER - укрытие, агент на такой клетке получает двойную защиту от стрельбы.
+- TARGET - цель, которую нужно найти и удерживать.
+- ENEMY - вражеский агент.
 
-            Правила действий:
-            1. Разведчики исследуют границы неизвестной территории (фронтир). Если разведчик видит врага, он должен отступить на безопасную клетку.
-            2. Штурмовики ищут и устраняют вражеских агентов. Старайся отправить нескольких штурмовиков на одного врага для численного перевеса.
-            3. Медик лечит раненых союзников (HP < {max_hp}) рядом с собой. Если раненых нет, медик выполняет обычные приказы.
-            4. Каждый агент может получить только один приказ за ход. Пока агент не отчитался о выполнении или несостоятельности приказа, не давай ему нового.
-            5. Для построения маршрута используй изученную карту.
-            6. Избегай столкновений агентов - не отправляй двух агентов на одну клетку.
+В твоем распоряжении 4 класса агентов:
+- Recon (разведчик) - может пройти до 2 клеток за ход, исследует карту, отступает при встрече с врагом.
+- Assault (штурмовик) - ходит на 1 клетку за ход, стреляет по врагам на расстоянии до 3 клеток.
+- Medic (медик) - ходит на 1 клетку за ход, лечит союзников с HP < {max_hp} на расстоянии 1 клетки.
+- Commander (ты) - ходит на 1 клетку за ход, координирует отряд.
 
-            Отдавай приказы, вызывая инструмент give_order(name, order) для каждого агента, которому нужно дать задание.
-            В аргументе name укажи имя агента, в order — свободный текст с указанием, что делать агенту (цель, действие, точка).
-            Приказ может быть в произвольной текстовой форме, например: "Иди к точке (5,5)", "Устрани врага на (3,4)", "Лечи союзника на (2,2)", "Исследуй фронтир на границе карты".
+Правила действий:
+1. Разведчики исследуют границы неизвестной территории (фронтир). Если разведчик видит врага, он должен отступить на безопасную клетку, preferably на укрытие (COVER).
+2. Штурмовики ищут и устраняют вражеских агентов. Старайся отправить нескольких штурмовиков на одного врага для численного перевеса. Штурмовики должны занимать укрытия (COVER) во время стрельбы.
+3. Медик лечит раненых союзников (HP < {max_hp}) рядом с собой. Если раненых нет, медик выполняет обычные приказы и тоже стоит на укрытии если возможно.
+4. Каждый агент может получить только одно сообщение за ход. Пока агент не отчитался о выполнении или несостоятельности приказа, не давай ему нового.
+5. Для построения маршрута используй изученную карту.
+6. Избегай столкновений агентов - не отправляй двух агентов на одну клетку.
+7. Старайся positioning агентов на клетках укрытия (COVER) для защиты от вражеской стрельбы.
 
-            Требования к ответу:
-            1. Опиши текстом общую стратегию распределения группы на этот ход.
-            2. Вызови give_order для каждого агента, которому нужно отдать приказ (кроме себя).
-            """.format(max_hp=self.max_hp))
-        super().__init__(llm, max_context, pos, name, squad, sim, self.prompt, "Commander", self.max_hp, 1, channel, tools=[self.move_tool, self.give_order_tool], max_messages_multiplier=2)
+Используй send_message(name, message) для отправки сообщения конкретному агенту.
+Используй send_message_broadcast(message) для отправки сообщения всем агентам сразу.
+Используй wait() если хочешь пропустить ход.
+После отправки сообщения ход переходит к получателю (или всем получателям по очереди).
+
+Требования к ответу:
+1. Опиши текстом общую стратегию распределения группы на этот ход, включая позиционирование на укрытиях.
+2. Вызови send_message или send_message_broadcast для каждого агента, которому нужно отправить задание.
+""".format(max_hp=self.max_hp))
+        super().__init__(llm, max_context, pos, name, squad, sim, self.prompt, "Commander", self.max_hp, 1, channel, tools=[self.move_tool, self.give_order_tool, self.send_message, self.send_message_broadcast, self.wait_tool], max_messages_multiplier=2)
         if hasattr(self, 'order'):
             del self.order
 
     def _build_current_human_msg(self) -> HumanMessage:
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
+        self.channel.send_message(
             self,
+            self.squad.commander.name,
             f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
         )
         all_agents = self.channel.get_all_agents_state()
         frontiers = self.squad.map.get_frontier()
@@ -183,6 +202,7 @@ class AgentCommander(AgentSolder):
         for i in range(len(self.squad.map)):
             for j in range(len(self.squad.map)):
                 map_dict[f"[{i},{j}]"] = self.squad.map[i][j]
+        inbox = self.channel.get_inbox(self.name)
         return HumanMessage(f"""Текущее состояние обстановки:
         - Твоя позиция: {self.pos}
         - Твоё поле зрения: {json.dumps(self.squad.map.get_view(self.pos))}
@@ -193,20 +213,24 @@ class AgentCommander(AgentSolder):
         - Имена и позиции агентов (через канал связи): {json.dumps(all_agents)}
         - Точки на границе неизвестного (фронтир): {json.dumps(frontiers)}
         - Найденные противники: {json.dumps(enemies)}
-        - Отчеты от агентов: {json.dumps({ag.name: self.channel.get_report(ag.name) for ag in self.squad.agents})}
+        - Отчеты от агентов: {json.dumps({ag.name: self.channel.get_inbox(ag.name) for ag in self.squad.agents})}
         - Цель: {json.dumps("Не найдена" if target is None else target)}
-        Оцени динамику изменений и отдай приказ на следующий ход.
+        - Твои входящие сообщения: {json.dumps(inbox)}
+        Оцени динамику изменений и отправь сообщения агентам на следующий ход.
         """)
 
     def _post_handle_response(self):
         self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
+        self.channel.clear_inbox(self.name)
 
 
 class AgentRecon(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
+        self.send_message = action_tools.create_send_message_tool(self, squad, channel)
+        self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
+        self.wait_tool = action_tools.create_wait_tool(self)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
@@ -214,28 +238,41 @@ class AgentRecon(AgentSolder):
             За один ход ты можешь переместиться на расстояние до 2 клеток по манхэттенскому расстоянию (не сквозь стены и закрытые двери), используя инструмент `move_to_cell`.
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
+            Типы клеток:
+            - EMPTY - пустая клетка, можно проходить.
+            - WALL - стена, нельзя проходить и стрелять сквозь неё.
+            - DOOR - закрытая дверь, нельзя проходить пока не открыта.
+            - COVER - укрытие, агент на такой клетке получает двойную защиту от стрельбы.
+            - TARGET - цель, которую нужно найти и удерживать.
+            - ENEMY - вражеский агент.
+
             Твои задачи:
-            1. Выполнять приказы командира, перемещаясь по указанным точкам.
-            2. Исследовать незанятую территорию, особенно границы известной карты (фронтир).
-            3. Если ты видишь вражеского агента (ENEMY) в своём поле зрения, немедленно отступай на клетки с меньшим уровнем опасности.
-            4. После отступления в безопасную зону отправь отчет командиру через `send_report`. Пока ты в опасности, отчет не отправляй.
-            5. После выполнения любого приказа всегда отправляй отчет через `send_report`, указав, выполнен ли приказ (is_completed=true/false).
+            1. Выполнять сообщения командира, перемещаясь по указанным точкам.
+            2. Исследовать незанятую территорию, especialmente границы известной карты (фронтир).
+            3. Если ты видишь вражеского агента (ENEMY) в своём поле зрения, немедленно отступай на безопасную клетку с меньшим уровнем опасности, preferably на укрытие (COVER).
+            4. После отступления в безопасную зону отправь сообщение командиру через `send_message`.
+            5. После выполнения любого действия всегда отправляй сообщение через `send_message` или `send_message_broadcast`.
+            6. Старайся занимать позиции на укрытиях (COVER) когда это возможно для защиты от вражеской стрельбы.
 
             Инструменты:
             - `move_to_cell(x, y)` - переместиться на указанные координаты.
             - `open_door(x, y)` - открыть закрытую дверь на расстоянии 1 клетки.
-            - `send_report(report, is_completed)` - отправить отчет командиру.
+            - `send_message(to_agent_name, message)` - отправить сообщение агенту.
+            - `send_message_broadcast(message)` - отправить сообщение всем агентам.
+            - `wait()` - пропустить ход.
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", self.max_hp, 2, channel, tools=[self.move_tool, self.send_report, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", self.max_hp, 2, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.open_door_tool])
 
 
 class AgentAssault(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
+        self.send_message = action_tools.create_send_message_tool(self, squad, channel)
+        self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
+        self.wait_tool = action_tools.create_wait_tool(self)
         self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, squad.sim, 3)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
@@ -244,29 +281,42 @@ class AgentAssault(AgentSolder):
             Ты можешь перемещаться только на соседние клетки (изменять x или y на ±1), используя инструмент `move_to_cell`.
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
+            Типы клеток:
+            - EMPTY - пустая клетка, можно проходить.
+            - WALL - стена, нельзя проходить и стрелять сквозь неё.
+            - DOOR - закрытая дверь, нельзя проходить пока не открыта.
+            - COVER - укрытие, агент на такой клетке получает двойную защиту от стрельбы.
+            - TARGET - цель, которую нужно найти и удерживать.
+            - ENEMY - вражеский агент.
+
             Твои задачи:
-            1. Выполнять приказы командира, перемещаясь по указанным точкам.
+            1. Выполнять сообщения командира, перемещаясь по указанным точкам.
             2. Если ты видишь вражеского агента (ENEMY) в радиусе до 3 клеток и есть прямая линия видимости, устрани его с помощью инструмента `shoot_enemy(x, y)`.
             3. Твой максимальный радиус стрельбы — 3 клетки по прямой.
-            4. После устранения врага или выполнения приказа всегда отправляй отчет через `send_report`.
-            5. Если твой HP стал 2 или менее, немедленно отступи на безопасную клетку (с меньшим уровнем опасности) и жди further instructions. После отступления отправь отчет.
+            4. Старайся занимать укрытия (COVER) во время стрельбы и перемещения, чтобы получать двойную защиту от вражеского огня.
+            5. После устранения врага или выполнения приказа всегда отправляй сообщение через `send_message` или `send_message_broadcast`.
+            6. Если твой HP стал 2 или менее, немедленно отступи на безопасную клетку (с меньшим уровнем опасности, preferably на укрытие COVER) и жди further instructions. После отступления отправь сообщение.
 
             Инструменты:
             - `move_to_cell(x, y)` - переместиться на соседние координаты.
             - `open_door(x, y)` - открыть закрытую дверь на расстоянии 1 клетки.
             - `shoot_enemy(x, y)` - выстрелить по врагу на указанных координатах (радиус до 3 клеток, нужна прямая видимость).
-            - `send_report(report, is_completed)` - отправить отчет командиру.
+            - `send_message(to_agent_name, message)` - отправить сообщение агенту.
+            - `send_message_broadcast(message)` - отправить сообщение всем агентам.
+            - `wait()` - пропустить ход.
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Assault", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.shoot_enemy, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Assault", self.max_hp, 1, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.shoot_enemy, self.open_door_tool])
 
 
 class AgentMedic(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
+        self.send_message = action_tools.create_send_message_tool(self, squad, channel)
+        self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
+        self.wait_tool = action_tools.create_wait_tool(self)
         self.heal_agent_tool = action_tools.create_heal_agent_tool(self, squad)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
@@ -275,28 +325,41 @@ class AgentMedic(AgentSolder):
             Ты можешь перемещаться только на соседние клетки (изменять x или y на ±1), используя инструмент `move_to_cell`.
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
+            Типы клеток:
+            - EMPTY - пустая клетка, можно проходить.
+            - WALL - стена, нельзя проходить и стрелять сквозь неё.
+            - DOOR - закрытая дверь, нельзя проходить пока не открыта.
+            - COVER - укрытие, агент на такой клетке получает двойную защиту от стрельбы.
+            - TARGET - цель, которую нужно найти и удерживать.
+            - ENEMY - вражеский агент.
+
             Твои задачи:
             1. Если рядом с тобой (на расстоянии 1 клетки) находится раненый союзник (HP < {max_hp}), исцели его на 1 HP с помощью инструмента `heal_agent(x, y)`, указав его координаты.
-            2. Если рядом нет раненых союзников, выполняй приказы командира, перемещаясь по указанным точкам через `move_to_cell`.
-            3. Если твой HP стал 2 или менее, отступи на безопасную клетку и жди further instructions. После отступления отправь отчет.
-            4. После выполнения любого действия (лечение, перемещение, отступление) всегда отправляй отчет через `send_report(report, is_completed)`.
+            2. Если рядом нет раненых союзников, выполняй сообщения командира, перемещаясь по указанным точкам через `move_to_cell`.
+            3. Старайся занимать укрытия (COVER) для защиты от вражеской стрельбы, пока лечишь союзников.
+            4. Если твой HP стал 2 или менее, отступи на безопасную клетку (preferably на укрытие COVER) и жди further instructions. После отступления отправь сообщение.
+            5. После выполнения любого действия (лечение, перемещение, отступление) всегда отправляй сообщение через `send_message` или `send_message_broadcast`.
 
             Инструменты:
             - `move_to_cell(x, y)` - переместиться на соседние координаты.
             - `open_door(x, y)` - открыть закрытую дверь на расстоянии 1 клетки.
             - `heal_agent(x, y)` - исцелить союзника на 1 HP на расстоянии 1 клетки.
-            - `send_report(report, is_completed)` - отправить отчет командиру.
+            - `send_message(to_agent_name, message)` - отправить сообщение агенту.
+            - `send_message_broadcast(message)` - отправить сообщение всем агентам.
+            - `wait()` - пропустить ход.
 
             """.format(max_hp=self.max_hp),
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Medic", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.heal_agent_tool, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Medic", self.max_hp, 1, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.heal_agent_tool, self.open_door_tool])
 
 
 class AgentEngineer(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.send_report = action_tools.create_send_report_tool(self, squad, channel)
+        self.send_message = action_tools.create_send_message_tool(self, squad, channel)
+        self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
+        self.wait_tool = action_tools.create_wait_tool(self)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         self.place_door_tool = action_tools.create_place_door_tool(self, squad, sim.map)
         self.place_cover_tool = action_tools.create_place_cover_tool(self, squad, sim.map)
@@ -306,23 +369,32 @@ class AgentEngineer(AgentSolder):
             Ты можешь перемещаться только на соседние клетки (изменять x или y на ±1), используя инструмент `move_to_cell`.
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
+            Типы клеток:
+            - EMPTY - пустая клетка, можно проходить.
+            - WALL - стена, нельзя проходить и стрелять сквозь неё.
+            - DOOR - закрытая дверь, нельзя проходить пока не открыта.
+            - COVER - укрытие, агент на такой клетке получает двойную защиту от стрельбы.
+            - TARGET - цель, которую нужно найти и удерживать.
+            - ENEMY - вражеский агент.
+
             Твои задачи:
-            1. Выполнять приказы командира, перемещаясь по указанным точкам.
+            1. Выполнять сообщения командира, перемещаясь по указанным точкам.
             2. Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
-            3. Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
-            4. Ты можешь ставить двери инструментом `place_door(x, y)` на пустую клетку на расстоянии 1 клетки.
-            5. Ты можешь ставить укрытия инструментом `place_cover(x, y)` на пустую клетку на расстоянии 1 клетки.
-            6. Укрытие дает двойную защиту от стрельбы агенту, стоящему на нем.
-            7. После выполнения любого действия всегда отправляй отчет через `send_report`.
+            3. Ты можешь ставить двери инструментом `place_door(x, y)` на пустую клетку на расстоянии 1 клетки.
+            4. Ты можешь ставить укрытия инструментом `place_cover(x, y)` на пустую клетку на расстоянии 1 клетки. Укрытие дает двойную защиту от стрельбы агенту, стоящему на нем.
+            5. Старайся ставить укрытия (COVER) рядом с союзниками, особенно с штурмовиками и медиком, чтобы защитить их от вражеской стрельбы.
+            6. Сам тоже старайся занимать позиции на укрытиях (COVER).
+            7. После выполнения любого действия всегда отправляй сообщение через `send_message` или `send_message_broadcast`.
 
             Инструменты:
             - `move_to_cell(x, y)` - переместиться на соседние координаты.
             - `open_door(x, y)` - открыть закрытую дверь на расстоянии 1 клетки.
             - `place_door(x, y)` - поставить дверь на пустую клетку на расстоянии 1 клетки.
             - `place_cover(x, y)` - поставить укрытие на пустую клетку на расстоянии 1 клетки.
-            - `send_report(report, is_completed)` - отправить отчет командиру.
+            - `send_message(to_agent_name, message)` - отправить сообщение агенту.
+            - `send_message_broadcast(message)` - отправить сообщение всем агентам.
+            - `wait()` - пропустить ход.
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Engineer", self.max_hp, 1, channel, tools=[self.move_tool, self.send_report, self.open_door_tool, self.place_door_tool, self.place_cover_tool])
-
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Engineer", self.max_hp, 1, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.open_door_tool, self.place_door_tool, self.place_cover_tool])

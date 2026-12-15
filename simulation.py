@@ -9,7 +9,7 @@ LLM_RED = LLM_BLUE = ChatGoogleGenerativeAI(
             model="gemini-3.5-flash-lite",
             api_key=API_KEY,
         )
-MAX_CONTEXT_RED = 2         
+MAX_CONTEXT_RED = 2
 MAX_CONTEXT_BLUE = 3
 
 class Simulation():

@@ -18,16 +18,6 @@ def get_frontier(mp):
                     frontier.append((i, j))
     return frontier
 
-def get_all_enemies(mp):
-    return []
-
-def get_target(mp):
-    for i in range(len(mp)):
-        for j in range(len(mp)):
-            if mp[i][j] == "TARGET":
-                return (i, j)
-    return None
-
 def get_enemies_in_radius(mp, pos, radius=None):
     enemies = []
     r, c = pos
@@ -40,6 +30,13 @@ def get_enemies_in_radius(mp, pos, radius=None):
                 if mp[nr][nc] == 'ENEMY':
                     enemies.append((nr, nc))
     return enemies
+
+def get_target(mp):
+    for i in range(len(mp)):
+        for j in range(len(mp)):
+            if mp[i][j] == "TARGET":
+                return (i, j)
+    return None
 
 def get_view(mp, pos, radius=None):
     r, c = pos

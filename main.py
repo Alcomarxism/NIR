@@ -1,4 +1,4 @@
-import visualization
+from visualization import visualization
 import asyncio
 import simulation
 

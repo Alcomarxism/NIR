@@ -3,7 +3,7 @@ from collections import deque
 import random
 
 
-def can_reach(map,start,target,max_step,blocked=None):
+def can_reach(map, start, target, max_step, blocked=None):
     if blocked is None:
         blocked = set()
     rows = len(map)
@@ -31,7 +31,19 @@ def can_reach(map,start,target,max_step,blocked=None):
     return False
 
 
-def create_move_tool(agent,squad,map,max_step=1):
+def create_wait_tool(agent):
+    @tool
+    def wait() -> str:
+        """
+        Инструмент для пропуска хода.
+        Агент не выполняет никаких действий и ход передаётся дальше.
+        """
+        agent.action_taken = True
+        return "Ход пропущен."
+    return wait
+
+
+def create_move_tool(agent, squad, map, max_step=1):
     @tool
     def move_to_cell(x: int, y: int) -> str:
         """
@@ -47,33 +59,40 @@ def create_move_tool(agent,squad,map,max_step=1):
             for ag in sq.agents:
                 if ag is not agent:
                     occupied_cells.add(ag.pos)
-        if (x, y) != agent.pos and (x, y) not in occupied_cells and can_reach(map,agent.pos,(x,y),max_step,occupied_cells):
-            agent.pos=(x,y)
+        if (x, y) != agent.pos and (x, y) not in occupied_cells and can_reach(map, agent.pos, (x, y), max_step, occupied_cells):
+            agent.pos = (x, y)
             squad.metrics_collector.true_move += 1
             return "Успешный шаг."
         else:
             squad.metrics_collector.false_move += 1
             return "Ошибка, шаг невозможен"
-    
+
     return move_to_cell
 
 
-def create_send_report_tool(agent, squad, channel):
+def create_send_message_tool(agent, squad, channel):
     @tool
-    def send_report(report: str, is_completed: bool):
+    def send_message(to_agent_name: str, message: str) -> str:
         """
-        Инструмент для отправки отчета командиру через канал связи.
-        Принимает отчет в формате строки и булевый флаг, отвечающий за то, был ли выполнен приказ.
+        Инструмент для отправки сообщения другому агенту.
+        Принимает имя получателя и текст сообщения.
         """
-        channel.send_report(agent, report, is_completed)
-        if is_completed:
-            squad.metrics_collector.true_orders += 1
-        else:
-            squad.metrics_collector.false_orders += 1
-        return "Отчет передан через канал связи."
-    return send_report
+        return channel.send_message(agent, to_agent_name, message)
+    return send_message
 
-def create_heal_agent_tool(agent,squad):
+
+def create_send_message_broadcast_tool(agent, squad, channel):
+    @tool
+    def send_message_broadcast(message: str) -> str:
+        """
+        Инструмент для отправки сообщения всем агентам сразу.
+        Принимает текст сообщения.
+        """
+        return channel.send_message_broadcast(agent, message)
+    return send_message_broadcast
+
+
+def create_heal_agent_tool(agent, squad):
     @tool
     def heal_agent(x: int, y: int) -> str:
         """
@@ -134,7 +153,7 @@ def create_give_order_tool(commander_agent, squad, channel):
     return give_order
 
 
-def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
+def create_shoot_enemy_tool(agent, squad, simulation, maxdist):
     @tool
     def shoot_enemy(x: int, y: int) -> str:
         """
@@ -142,13 +161,13 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
         Принимает целевые координаты x и y.
         Возвращает результат устранения (feedback).
         """
-        enemy_pos=(x,y)
+        enemy_pos = (x, y)
         rows = len(simulation.map)
         cols = len(simulation.map[0]) if rows > 0 else 0
         if not (0 <= x < rows and 0 <= y < cols):
             squad.metrics_collector.false_shoot += 1
             return "Промах: цель за пределами карты"
-        dist = abs(agent.pos[0]-x)+abs(agent.pos[1]-y)
+        dist = abs(agent.pos[0] - x) + abs(agent.pos[1] - y)
         if maxdist <= 0 or dist > maxdist:
             squad.metrics_collector.false_shoot += 1
             return "Промах: цель вне радиуса стрельбы"
@@ -161,7 +180,7 @@ def create_shoot_enemy_tool(agent,squad,simulation,maxdist):
             if sq == squad.squad_name:
                 continue
             for ag in simulation.squads[sq].agents:
-                if ag.pos==enemy_pos:
+                if ag.pos == enemy_pos:
                     target_agent = ag
                     target_squad = simulation.squads[sq]
                     break

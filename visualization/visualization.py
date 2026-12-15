@@ -273,13 +273,15 @@ class Visualizator:
                              panel_key="metrics_blue")
         all_messages = []
         for sq_name, sq in sim.squads.items():
-            history = sq.communication_channel.get_history()
+            history = sq.communication_channel.get_history() if sq.communication_channel is not None else []
             for msg in history[-20:]:
                 prefix = "[" + sq_name + "] "
-                if msg["type"] == "order":
-                    all_messages.append(prefix + "ПРИКАЗ " + msg["from"] + " -> " + msg["to"] + ": " + str(msg["content"])[:60])
+                if msg["type"] == "message":
+                    all_messages.append(prefix + "СООБЩЕНИЕ " + msg["from"] + " -> " + msg["to"] + ": " + str(msg["content"])[:60])
+                elif msg["type"] == "broadcast":
+                    all_messages.append(prefix + "БРОАДКАСТ " + msg["from"] + " -> все: " + str(msg["content"])[:60])
                 else:
-                    all_messages.append(prefix + "ОТЧЕТ " + msg["from"] + ": " + str(msg["content"])[:60])
+                    all_messages.append(prefix + msg["type"].upper() + " " + msg["from"] + ": " + str(msg["content"])[:60])
         all_messages.reverse()
         self.draw_text_panel("История сообщений", all_messages, offset_x=c4, offset_y=r0,
                              title_color=COLOR_TEXT, width=self.panel_width, height=self.field_height * 2,

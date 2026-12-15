@@ -3,146 +3,123 @@ from map import maptools
 from agents import action_tools
 
 
-class AgentCommander:
-    def __init__(self, pos, name, squad, sim, channel):
+STATE_IDLE = "idle"
+STATE_MOVING = "moving"
+STATE_ATTACKING = "attacking"
+STATE_HEALING = "healing"
+STATE_RETREATING = "retreating"
+STATE_EXPLORING = "exploring"
+STATE_BUILDING = "building"
+
+
+class AgentFSMBase:
+    def __init__(self, pos, name, squad, sim, agent_class, shoot_max_radius, max_hp, move_range):
         self.pos = pos
         self.name = name
-        self.agent_class = "Commander"
-        self.max_hp = 4
-        self.hp = self.max_hp
-        self.squad = squad
-        self.sim = sim
-        self.channel = channel
-        self.move_tool = action_tools.create_move_tool(self, squad, sim.map, 1)
-        self.frontier_assignments = {}
-        self.action_taken = False
-
-    async def make_decision(self):
-        self.channel.send_report(
-            self,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
-        )
-        frontiers = self.squad.map.get_frontier()
-        enemies = self.squad.map.get_all_enemies(squad_name=self.squad.squad_name)
-        target = self.squad.map.get_target()
-
-        occupied = {a.pos for a in self.squad.agents if a is not self}
-
-        recons = [ag for ag in self.squad.agents if ag.agent_class == "Recon"]
-        assaults = [ag for ag in self.squad.agents if ag.agent_class == "Assault"]
-        medics = [ag for ag in self.squad.agents if ag.agent_class == "Medic"]
-
-        available_frontiers = list(frontiers)
-        used_frontiers = set(self.frontier_assignments.values())
-        available_frontiers = [f for f in available_frontiers if f not in used_frontiers]
-
-        for ag in recons:
-            enemies_near = self.squad.map.get_enemies_in_radius(ag.pos, squad_name=self.squad.squad_name)
-            if len(enemies_near) > 0:
-                if ag.name in self.frontier_assignments:
-                    del self.frontier_assignments[ag.name]
-                self.channel.clear_instruction(ag.name)
-                continue
-
-        for ag in recons:
-            instr = self.channel.get_instruction(ag.name)
-            if instr is not None:
-                continue
-            if not available_frontiers:
-                break
-            nearest = min(available_frontiers, key=lambda f: abs(f[0]-ag.pos[0]) + abs(f[1]-ag.pos[1]))
-            path = maptools.bfs_path(self.squad.map.grid, ag.pos, nearest, occupied)
-            if path:
-                instruction = {"action": "move", "path": path, "target": nearest}
-                self.channel.send_instruction(self, ag.name, instruction)
-                self.frontier_assignments[ag.name] = nearest
-                available_frontiers.remove(nearest)
-
-        for ag in assaults:
-            instr = self.channel.get_instruction(ag.name)
-            if instr is not None:
-                continue
-            if not enemies:
-                break
-            nearest_enemy = min(enemies, key=lambda e: abs(e[1][0]-ag.pos[0]) + abs(e[1][1]-ag.pos[1]))
-            path = maptools.bfs_path(self.squad.map.grid, ag.pos, nearest_enemy[1], occupied)
-            if path:
-                instruction = {"action": "move", "path": path, "target": nearest_enemy[1], "enemy": nearest_enemy[1]}
-                self.channel.send_instruction(self, ag.name, instruction)
-
-        for ag in medics:
-            instr = self.channel.get_instruction(ag.name)
-            if instr is not None:
-                continue
-            wounded = None
-            for other in self.squad.agents:
-                if other is not ag and other.hp < 4:
-                    dist = abs(other.pos[0]-ag.pos[0]) + abs(other.pos[1]-ag.pos[1])
-                    if dist <= 2:
-                        wounded = other
-                        break
-            if wounded:
-                path = maptools.bfs_path(self.squad.map.grid, ag.pos, wounded.pos, occupied)
-                if path:
-                    instruction = {"action": "heal", "target": wounded.pos, "path": path}
-                    self.channel.send_instruction(self, ag.name, instruction)
-
-        if target is not None:
-            for ag in assaults:
-                instr = self.channel.get_instruction(ag.name)
-                if instr is not None:
-                    continue
-                path = maptools.bfs_path(self.squad.map.grid, ag.pos, target, occupied)
-                if path:
-                    instruction = {"action": "move", "path": path, "target": target}
-                    self.channel.send_instruction(self, ag.name, instruction)
-                    break
-
-        self.action_taken = True
-
-
-class AgentSolder():
-    def __init__(self, pos, name, squad, sim, agent_class, shoot_max_radius, max_hp, move_range, channel):
-        self.shoot_max_radius = shoot_max_radius
         self.agent_class = agent_class
         self.squad = squad
         self.sim = sim
-        self.pos = pos
-        self.name = name
         self.max_hp = max_hp
         self.hp = max_hp
-        self.channel = channel
-        self.retreated = False
-        self.blocked_steps = 0
         self.move_range = move_range
+        self.shoot_max_radius = shoot_max_radius
         self.action_taken = False
-        self.move_tool = action_tools.create_move_tool(self, self.squad, self.sim.map, self.move_range)
-        self.send_report = action_tools.create_send_report_tool(self, self.squad, channel)
-        self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, self.squad, self.squad.sim, self.shoot_max_radius)
-        self.open_door_tool = action_tools.create_open_door_tool(self, self.squad, self.sim.map)
+        self.retreated = False
 
-    def report(self, text, is_completed):
-        self.send_report.invoke({"report": text, "is_completed": is_completed})
+        self.state = STATE_IDLE
+        self.state_data = {}
 
-    def get_instruction(self):
-        return self.channel.get_instruction(self.name)
+        self.game_map = sim.map
 
-    def clear_instruction(self):
-        self.channel.clear_instruction(self.name)
+        self.move_tool = action_tools.create_move_tool(self, squad, self.game_map, self.move_range)
+        self.open_door_tool = action_tools.create_open_door_tool(self, squad, self.game_map)
 
-    def get_safest_neighbor(self):
-        danger_map = self.squad.map.find_dangerous_cells(self.pos)
+        if shoot_max_radius > 0:
+            self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, sim, self.shoot_max_radius)
+        else:
+            self.shoot_enemy = None
+
+        self.heal_agent_tool = None
+        self.place_door_tool = None
+        self.place_cover_tool = None
+
+    def transition_to(self, new_state, data=None):
+        self.state = new_state
+        self.state_data = data or {}
+        self.action_taken = False
+
+    def get_all_enemies(self):
+        result = []
+        for sq_name, sq in self.sim.squads.items():
+            if sq_name == self.squad.squad_name:
+                continue
+            for ag in sq.agents:
+                result.append((ag.name, ag.pos))
+        return result
+
+    def get_enemies_in_radius(self, pos=None, radius=None):
+        if pos is None:
+            pos = self.pos
+        if radius is None:
+            radius = max(self.game_map.height, self.game_map.width)
+        r, c = pos
+        enemies = []
+        for sq_name, sq in self.sim.squads.items():
+            if sq_name == self.squad.squad_name:
+                continue
+            for ag in sq.agents:
+                er, ec = ag.pos
+                if abs(er - r) + abs(ec - c) <= radius:
+                    enemies.append((ag.name, (er, ec)))
+        return enemies
+
+    def find_dangerous_cells(self, pos=None, radius=None):
+        if pos is None:
+            pos = self.pos
+        if radius is None:
+            radius = max(self.game_map.height, self.game_map.width)
+        r, c = pos
+        enemies = self.get_enemies_in_radius(pos, radius)
+        dangerous = {}
+        for dr in range(-radius, radius + 1):
+            for dc in range(-radius, radius + 1):
+                nr, nc = r + dr, c + dc
+                if not self.game_map.is_in_bounds(nr, nc):
+                    continue
+                cell = self.game_map.get_cell(nr, nc)
+                if cell in ("WALL", "?"):
+                    continue
+                dg = 0
+                for en_name, (er, ec) in enemies:
+                    if self.sim.map.has_line_of_sight(nr, nc, er, ec):
+                        dist = abs(nr - er) + abs(nc - ec)
+                        dg += 1 / (dist + 1)
+                dangerous[f"[{nr},{nc}]"] = dg
+        return dangerous
+
+    def get_safest_neighbor(self, prefer_cover=True):
+        danger_map = self.find_dangerous_cells(self.pos)
         r, c = self.pos
         candidates = []
         for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
             nr, nc = r + dr, c + dc
+            if not self.game_map.is_in_bounds(nr, nc):
+                continue
+            cell = self.game_map.get_cell(nr, nc)
+            if cell in ("WALL", "DOOR"):
+                continue
+            enemy_here = any(
+                ag.pos == (nr, nc)
+                for sq_name, sq in self.sim.squads.items()
+                if sq_name != self.squad.squad_name
+                for ag in sq.agents
+            )
+            if enemy_here:
+                continue
             key = f"[{nr},{nc}]"
-            if key not in danger_map:
-                continue
-            if self.squad.map.is_enemy_at(nr, nc, self.squad.squad_name):
-                continue
-            candidates.append((danger_map[key], (nr, nc)))
+            danger = danger_map.get(key, 0)
+            cover_bonus = -1 if (prefer_cover and cell == "COVER") else 0
+            candidates.append((danger + cover_bonus, (nr, nc)))
         if not candidates:
             return None
         candidates.sort(key=lambda item: item[0])
@@ -151,239 +128,402 @@ class AgentSolder():
     def shoot_enemies(self, enemies):
         candidates = []
         for e in enemies:
-            dist = abs(e[1][0] - self.pos[0]) + abs(e[1][1] - self.pos[1])
+            enemy_pos = e[1] if isinstance(e, tuple) else e
+            dist = abs(enemy_pos[0] - self.pos[0]) + abs(enemy_pos[1] - self.pos[1])
             if dist > self.shoot_max_radius:
                 continue
-            if self.sim.map.has_line_of_sight(self.pos[0], self.pos[1], e[1][0], e[1][1]):
-                candidates.append((e[1], dist))
+            if self.sim.map.has_line_of_sight(self.pos[0], self.pos[1], enemy_pos[0], enemy_pos[1]):
+                candidates.append((enemy_pos, dist))
         if not candidates:
             return None
         candidates.sort(key=lambda item: item[1])
         return self.shoot_enemy.invoke({"x": candidates[0][0][0], "y": candidates[0][0][1]})
 
-    def execute_instruction(self, instruction):
-        if instruction is None:
+    def _get_blocked_cells(self):
+        blocked = set()
+        for sq_name, sq in self.sim.squads.items():
+            for ag in sq.agents:
+                if ag is not self:
+                    blocked.add(ag.pos)
+        return blocked
+
+    async def _handle_idle(self):
+        pass
+
+    async def _handle_moving(self):
+        pass
+
+    async def _handle_attacking(self):
+        pass
+
+    async def _handle_healing(self):
+        pass
+
+    async def _handle_retreating(self):
+        pass
+
+    async def _handle_exploring(self):
+        pass
+
+    async def _handle_building(self):
+        pass
+
+    async def make_decision(self):
+        await asyncio.sleep(0)
+
+        if self.hp <= 2 and self.state != STATE_RETREATING:
+            self.transition_to(STATE_RETREATING, {})
+
+        if self.state == STATE_IDLE:
+            await self._handle_idle()
+        elif self.state == STATE_MOVING:
+            await self._handle_moving()
+        elif self.state == STATE_ATTACKING:
+            await self._handle_attacking()
+        elif self.state == STATE_HEALING:
+            await self._handle_healing()
+        elif self.state == STATE_RETREATING:
+            await self._handle_retreating()
+        elif self.state == STATE_EXPLORING:
+            await self._handle_exploring()
+        elif self.state == STATE_BUILDING:
+            await self._handle_building()
+
+        self.squad.metrics_collector.true_response += 1
+
+
+class AgentCommander(AgentFSMBase):
+    def __init__(self, pos, name, squad, sim):
+        super().__init__(pos, name, squad, sim, "Commander", 1, 4, 1)
+
+    async def _handle_idle(self):
+        target = self.game_map.find_target()
+        if target and self.pos != target:
+            self.transition_to(STATE_MOVING, {"target": target})
+        else:
+            self.action_taken = True
+
+    async def _handle_moving(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
             return
-        action = instruction.get("action")
-        if action == "move":
-            path = instruction.get("path", [])
-            if not path:
-                return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
             nr, nc = path[0]
             result = self.move_tool.invoke({"x": nr, "y": nc})
             self.action_taken = True
-            if result != "Успешный шаг.":
+            if result == "Успешный шаг.":
+                self.state_data["path"] = path[1:]
+                if len(self.state_data["path"]) == 0:
+                    self.transition_to(STATE_IDLE, {})
+            else:
                 if self.sim.map.is_door(nr, nc):
-                    open_result = self.open_door_tool.invoke({"x": nr, "y": nc})
-                    self.action_taken = True
-                    if "открыта" in open_result:
-                        self.report("Открыл дверь и прошёл", False)
-                    else:
-                        self.report(f"Не удалось открыть дверь: {open_result}", False)
-                    return
-                self.action_taken = True
-                instruction["path"] = path[1:]
-                if len(instruction["path"]) == 0:
-                    self.report("Приказ выполнен", True)
-                    self.clear_instruction()
-                return
-            self.action_taken = True
-            instruction["path"] = path[1:]
-            if len(instruction["path"]) == 0:
-                self.report("Приказ выполнен", True)
-                self.clear_instruction()
-        elif action == "shoot":
-            target = instruction.get("target")
-            if target:
-                fb = self.shoot_enemy.invoke({"x": target[0], "y": target[1]})
-                self.action_taken = True
-                self.report(f"Стрельба: {fb}", False)
-                self.clear_instruction()
-        elif action == "heal":
-            target = instruction.get("target")
-            if target:
-                for ag in self.squad.agents:
-                    if ag.pos == target and ag.hp < ag.max_hp:
-                        result = self.heal_agent_tool.invoke({"x": ag.pos[0], "y": ag.pos[1]})
-                        self.action_taken = True
-                        self.report(f"Лечение союзника: {result}", False)
-                        self.clear_instruction()
-                        break
-
-
-class AgentRecon(AgentSolder):
-    def __init__(self, pos, name, squad, sim, channel):
-        self.max_hp = 4
-        super().__init__(pos, name, squad, sim, "Recon", 1, self.max_hp, 2, channel)
-
-    async def make_decision(self):
-        await asyncio.sleep(0)
-        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
-            self,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
-        )
-        enemies = self.squad.map.get_enemies_in_radius(self.pos, squad_name=self.squad.squad_name)
-
-        if len(enemies) > 0:
-            moved = False
-            for _ in range(self.move_range):
-                nxt = self.get_safest_neighbor()
-                if nxt is None:
-                    break
-                result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
-                if result != "Успешный шаг.":
-                    break
-                self.action_taken = True
-                if len(self.squad.map.get_enemies_in_radius(self.pos, squad_name=self.squad.squad_name)) == 0:
-                    moved = True
-                    break
-            self.report("Отошёл в безопасную зону", False)
-            self.clear_instruction()
+                    self.open_door_tool.invoke({"x": nr, "y": nc})
         else:
-            instruction = self.get_instruction()
-            if instruction is not None:
-                self.execute_instruction(instruction)
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_retreating(self):
+        nxt = self.get_safest_neighbor(prefer_cover=True)
+        if nxt is None:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+            return
+        result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
+        self.action_taken = True
+        if result == "Успешный шаг.":
+            enemies = self.get_enemies_in_radius()
+            if len(enemies) == 0:
+                self.transition_to(STATE_IDLE, {})
+        else:
+            if self.sim.map.is_door(nxt[0], nxt[1]):
+                self.open_door_tool.invoke({"x": nxt[0], "y": nxt[1]})
+            self.transition_to(STATE_IDLE, {})
+
+
+class AgentRecon(AgentFSMBase):
+    def __init__(self, pos, name, squad, sim):
+        super().__init__(pos, name, squad, sim, "Recon", 1, 4, 2)
+
+    async def _handle_idle(self):
+        enemies = self.get_enemies_in_radius()
+        if len(enemies) > 0:
+            self.transition_to(STATE_RETREATING, {})
+            return
+        target = self.game_map.find_target()
+        if target:
+            self.transition_to(STATE_EXPLORING, {"target": target})
+        else:
+            self.action_taken = True
+
+    async def _handle_exploring(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
+            return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
+            self.transition_to(STATE_MOVING, {"target": target})
+        else:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_moving(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
+            return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
+            nr, nc = path[0]
+            result = self.move_tool.invoke({"x": nr, "y": nc})
+            self.action_taken = True
+            if result == "Успешный шаг.":
+                self.state_data["path"] = path[1:]
+                if len(self.state_data["path"]) == 0:
+                    self.transition_to(STATE_IDLE, {})
+            else:
+                if self.sim.map.is_door(nr, nc):
+                    self.open_door_tool.invoke({"x": nr, "y": nc})
+        else:
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_retreating(self):
+        nxt = self.get_safest_neighbor(prefer_cover=True)
+        if nxt is None:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+            return
+        result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
+        self.action_taken = True
+        if result == "Успешный шаг.":
+            enemies = self.get_enemies_in_radius()
+            if len(enemies) == 0:
+                self.transition_to(STATE_IDLE, {})
+        else:
+            if self.sim.map.is_door(nxt[0], nxt[1]):
+                self.open_door_tool.invoke({"x": nxt[0], "y": nxt[1]})
+            self.transition_to(STATE_IDLE, {})
+
+
+class AgentAssault(AgentFSMBase):
+    def __init__(self, pos, name, squad, sim):
+        super().__init__(pos, name, squad, sim, "Assault", 3, 4, 1)
+
+    async def _handle_idle(self):
+        enemies = self.get_enemies_in_radius()
+        if len(enemies) > 0:
+            self.transition_to(STATE_ATTACKING, {"target": enemies[0][1]})
+        else:
+            target = self.game_map.find_target()
+            if target:
+                self.transition_to(STATE_MOVING, {"target": target})
             else:
                 self.action_taken = True
-        self.squad.metrics_collector.true_response += 1
 
-
-class AgentAssault(AgentSolder):
-    def __init__(self, pos, name, squad, sim, channel):
-        self.max_hp = 4
-        super().__init__(pos, name, squad, sim, "Assault", 3, self.max_hp, 1, channel)
-
-    async def make_decision(self):
-        await asyncio.sleep(0)
-        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
-            self,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
-        )
-
-        if self.hp <= 2:
-            if not self.retreated:
-                nxt = self.get_safest_neighbor()
-                if nxt is not None:
-                    result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
-                    if result == "Успешный шаг.":
-                        self.action_taken = True
-                        self.report("Отступил из-за низкого HP", False)
-                self.retreated = True
-            self.squad.metrics_collector.true_response += 1
-            return
-
-        enemies = self.squad.map.get_enemies_in_radius(self.pos, squad_name=self.squad.squad_name)
-        if len(enemies) > 0:
+    async def _handle_attacking(self):
+        target = self.state_data.get("target")
+        enemies = self.get_enemies_in_radius()
+        if target:
+            target_near = [e for e in enemies if e[1] == target]
+            if target_near:
+                fb = self.shoot_enemies([target_near[0]])
+                self.action_taken = True
+                if fb:
+                    self.transition_to(STATE_IDLE, {})
+                else:
+                    self.transition_to(STATE_IDLE, {})
+            else:
+                path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+                if path:
+                    self.transition_to(STATE_MOVING, {"target": target})
+                else:
+                    self.transition_to(STATE_IDLE, {})
+        elif len(enemies) > 0:
             fb = self.shoot_enemies(enemies)
             self.action_taken = True
-            if fb is not None:
-                self.report("Стрельба: " + fb, False)
-                self.clear_instruction()
+            if fb:
+                self.transition_to(STATE_IDLE, {})
             else:
-                instruction = self.get_instruction()
-                if instruction is not None:
-                    self.execute_instruction(instruction)
-                else:
-                    self.action_taken = True
+                self.transition_to(STATE_IDLE, {})
         else:
-            instruction = self.get_instruction()
-            if instruction is not None:
-                self.execute_instruction(instruction)
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_moving(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
+            return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
+            nr, nc = path[0]
+            result = self.move_tool.invoke({"x": nr, "y": nc})
+            self.action_taken = True
+            if result == "Успешный шаг.":
+                self.state_data["path"] = path[1:]
+                if len(self.state_data["path"]) == 0:
+                    self.transition_to(STATE_IDLE, {})
             else:
-                self.action_taken = True
-        self.squad.metrics_collector.true_response += 1
+                if self.sim.map.is_door(nr, nc):
+                    self.open_door_tool.invoke({"x": nr, "y": nc})
+        else:
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_retreating(self):
+        nxt = self.get_safest_neighbor(prefer_cover=True)
+        if nxt is None:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+            return
+        result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
+        self.action_taken = True
+        if result == "Успешный шаг.":
+            enemies = self.get_enemies_in_radius()
+            if len(enemies) == 0:
+                self.transition_to(STATE_IDLE, {})
+        else:
+            if self.sim.map.is_door(nxt[0], nxt[1]):
+                self.open_door_tool.invoke({"x": nxt[0], "y": nxt[1]})
+            self.transition_to(STATE_IDLE, {})
 
 
-class AgentMedic(AgentSolder):
-    def __init__(self, pos, name, squad, sim, channel):
-        self.max_hp = 4
-        super().__init__(pos, name, squad, sim, "Medic", 0, self.max_hp, 1, channel)
+class AgentMedic(AgentFSMBase):
+    def __init__(self, pos, name, squad, sim):
+        super().__init__(pos, name, squad, sim, "Medic", 0, 4, 1)
         self.heal_agent_tool = action_tools.create_heal_agent_tool(self, self.squad)
 
-    def report(self, text, is_completed):
-        self.send_report.invoke({"report": text, "is_completed": is_completed})
-
-    async def make_decision(self):
-        await asyncio.sleep(0)
-        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
-            self,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
-        )
-
-        healed = False
+    async def _handle_idle(self):
         for ag in self.squad.agents:
-            if ag is not self and ag.hp < 4:
+            if ag is not self and ag.hp < ag.max_hp:
                 dist = abs(ag.pos[0] - self.pos[0]) + abs(ag.pos[1] - self.pos[1])
                 if dist <= 1:
-                    result = self.heal_agent_tool.invoke({"x": ag.pos[0], "y": ag.pos[1]})
-                    self.action_taken = True
-                    self.report("Лечение союзника: " + result, False)
-                    healed = True
-                    break
-
-        if healed:
-            self.clear_instruction()
-            self.squad.metrics_collector.true_response += 1
-            return
-
-        if self.hp <= 2:
-            if not self.retreated:
-                nxt = self.get_safest_neighbor()
-                if nxt is not None:
-                    result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
-                    if result == "Успешный шаг.":
-                        self.action_taken = True
-                        self.report("Отступил из-за низкого HP", False)
-                self.retreated = True
-            self.squad.metrics_collector.true_response += 1
-            return
-
-        instruction = self.get_instruction()
-        if instruction is not None:
-            self.execute_instruction(instruction)
+                    self.transition_to(STATE_HEALING, {"target": ag.pos})
+                    return
+        target = self.game_map.find_target()
+        if target and self.pos != target:
+            self.transition_to(STATE_MOVING, {"target": target})
         else:
             self.action_taken = True
-        self.squad.metrics_collector.true_response += 1
 
-
-class AgentEngineer(AgentSolder):
-    def __init__(self, pos, name, squad, sim, channel):
-        self.max_hp = 4
-        super().__init__(pos, name, squad, sim, "Engineer", 1, self.max_hp, 1, channel)
-        self.place_door_tool = action_tools.create_place_door_tool(self, self.squad, self.sim.map)
-        self.place_cover_tool = action_tools.create_place_cover_tool(self, self.squad, self.sim.map)
-
-    async def make_decision(self):
-        await asyncio.sleep(0)
-        self.squad.map.update_from_gamemap(self.sim.map, self, None, self.sim.squads, self.sim.step_num)
-        self.channel.send_report(
-            self,
-            f"Позиция: {self.pos}, HP: {self.hp}/{self.max_hp}",
-            False
-        )
-
-        if self.hp <= 2:
-            if not self.retreated:
-                nxt = self.get_safest_neighbor()
-                if nxt is not None:
-                    result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
-                    if result == "Успешный шаг.":
-                        self.action_taken = True
-                        self.report("Отступил из-за низкого HP", False)
-                self.retreated = True
-            self.squad.metrics_collector.true_response += 1
+    async def _handle_healing(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
             return
+        for ag in self.squad.agents:
+            if ag.pos == target and ag.hp < ag.max_hp:
+                result = self.heal_agent_tool.invoke({"x": ag.pos[0], "y": ag.pos[1]})
+                self.action_taken = True
+                self.transition_to(STATE_IDLE, {})
+                return
+        self.transition_to(STATE_IDLE, {})
 
-        instruction = self.get_instruction()
-        if instruction is not None:
-            self.execute_instruction(instruction)
+    async def _handle_moving(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
+            return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
+            nr, nc = path[0]
+            result = self.move_tool.invoke({"x": nr, "y": nc})
+            self.action_taken = True
+            if result == "Успешный шаг.":
+                self.state_data["path"] = path[1:]
+                if len(self.state_data["path"]) == 0:
+                    self.transition_to(STATE_IDLE, {})
+            else:
+                if self.sim.map.is_door(nr, nc):
+                    self.open_door_tool.invoke({"x": nr, "y": nc})
+        else:
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_retreating(self):
+        nxt = self.get_safest_neighbor(prefer_cover=True)
+        if nxt is None:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+            return
+        result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
+        self.action_taken = True
+        if result == "Успешный шаг.":
+            enemies = self.get_enemies_in_radius()
+            if len(enemies) == 0:
+                self.transition_to(STATE_IDLE, {})
+        else:
+            if self.sim.map.is_door(nxt[0], nxt[1]):
+                self.open_door_tool.invoke({"x": nxt[0], "y": nxt[1]})
+            self.transition_to(STATE_IDLE, {})
+
+
+class AgentEngineer(AgentFSMBase):
+    def __init__(self, pos, name, squad, sim):
+        super().__init__(pos, name, squad, sim, "Engineer", 1, 4, 1)
+        self.place_door_tool = action_tools.create_place_door_tool(self, self.squad, self.game_map)
+        self.place_cover_tool = action_tools.create_place_cover_tool(self, self.squad, self.game_map)
+
+    async def _handle_idle(self):
+        r, c = self.pos
+        for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            nr, nc = r + dr, c + dc
+            if not self.game_map.is_in_bounds(nr, nc):
+                continue
+            if self.game_map.get_cell(nr, nc) == "EMPTY":
+                self.transition_to(STATE_BUILDING, {"action": "cover", "pos": (nr, nc)})
+                return
+        target = self.game_map.find_target()
+        if target and self.pos != target:
+            self.transition_to(STATE_MOVING, {"target": target})
         else:
             self.action_taken = True
-        self.squad.metrics_collector.true_response += 1
 
+    async def _handle_building(self):
+        action = self.state_data.get("action")
+        pos = self.state_data.get("pos")
+        if not pos:
+            self.transition_to(STATE_IDLE, {})
+            return
+        if action == "cover":
+            result = self.place_cover_tool.invoke({"x": pos[0], "y": pos[1]})
+            self.action_taken = True
+        elif action == "door":
+            result = self.place_door_tool.invoke({"x": pos[0], "y": pos[1]})
+            self.action_taken = True
+        self.transition_to(STATE_IDLE, {})
+
+    async def _handle_moving(self):
+        target = self.state_data.get("target")
+        if not target:
+            self.transition_to(STATE_IDLE, {})
+            return
+        path = maptools.bfs_path(self.game_map.grid, self.pos, target, self._get_blocked_cells())
+        if path:
+            nr, nc = path[0]
+            result = self.move_tool.invoke({"x": nr, "y": nc})
+            self.action_taken = True
+            if result == "Успешный шаг.":
+                self.state_data["path"] = path[1:]
+                if len(self.state_data["path"]) == 0:
+                    self.transition_to(STATE_IDLE, {})
+            else:
+                if self.sim.map.is_door(nr, nc):
+                    self.open_door_tool.invoke({"x": nr, "y": nc})
+        else:
+            self.transition_to(STATE_IDLE, {})
+
+    async def _handle_retreating(self):
+        nxt = self.get_safest_neighbor(prefer_cover=True)
+        if nxt is None:
+            self.action_taken = True
+            self.transition_to(STATE_IDLE, {})
+            return
+        result = self.move_tool.invoke({"x": nxt[0], "y": nxt[1]})
+        self.action_taken = True
+        if result == "Успешный шаг.":
+            enemies = self.get_enemies_in_radius()
+            if len(enemies) == 0:
+                self.transition_to(STATE_IDLE, {})
+        else:
+            if self.sim.map.is_door(nxt[0], nxt[1]):
+                self.open_door_tool.invoke({"x": nxt[0], "y": nxt[1]})
+            self.transition_to(STATE_IDLE, {})

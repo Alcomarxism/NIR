@@ -2,7 +2,7 @@ from agents import agentsai
 from agents import agentsalg
 from metrics import MetricsCollectorAI, MetricsCollectorAlg
 from map.memorymap import MemoryMap
-from communication import CommunicationChannel, AlgCommunicationChannel
+from agents.communication_ai import CommunicationChannelAI
 
 
 class Squad():
@@ -11,7 +11,7 @@ class Squad():
         self.sim = sim
         self.map = MemoryMap(len(sim.map))
         self.logs = []
-        self.communication_channel = CommunicationChannel(sim)
+        self.communication_channel = CommunicationChannelAI(sim)
 
     def get_logs(self):
         logs = []
@@ -24,7 +24,8 @@ class Squad():
         return logs
 
     def expire_markers(self, step_num, max_age=2):
-        self.map.expire_markers(self.agents, step_num, max_age)
+        if hasattr(self.map, "expire_markers"):
+            self.map.expire_markers(self.agents, step_num, max_age)
 
     async def step(self):
         self.metrics_collector.start_step()
@@ -32,6 +33,11 @@ class Squad():
 
         for a in self.agents:
             a.action_taken = False
+
+        next_agent = self.communication_channel.get_next_agent() if self.communication_channel is not None else None
+        if next_agent is not None and not next_agent.action_taken:
+            next_agent.action_taken = False
+            await next_agent.make_decision()
 
         max_iterations = len(self.agents) * 5
         iteration = 0
@@ -58,11 +64,13 @@ class Squad():
                 break
         if agent_to_remove is None:
             return False
-        self.communication_channel.send_report(
-            agent_to_remove,
-            f"Убит в {agent_to_remove.pos}",
-            False
-        )
+        commander = getattr(self, "commander", None)
+        if commander is not None and self.communication_channel is not None:
+            self.communication_channel.send_message(
+                agent_to_remove,
+                commander.name,
+                f"Убит в {agent_to_remove.pos}",
+            )
         self.agents.remove(agent_to_remove)
         self.metrics_collector.dead_agents += 1
         return True
@@ -83,6 +91,7 @@ class SquadAI(Squad):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAI(self)
         self.llm = llm
+        self.communication_channel = CommunicationChannelAI(sim)
         self.commander = agentsai.AgentCommander(llm, max_context, commander_start_pos[0], squad_name + " Commander", self, sim, self.communication_channel)
         recons = [agentsai.AgentRecon(llm, max_context, recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
         assaults = [agentsai.AgentAssault(llm, max_context, assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
@@ -95,10 +104,11 @@ class SquadAlg(Squad):
     def __init__(self, sim, squad_name, recons_start_pos, assault_start_pos, medic_start_pos, commander_start_pos, engineer_start_pos):
         super().__init__(sim, squad_name, recons_start_pos, assault_start_pos)
         self.metrics_collector = MetricsCollectorAlg(self)
-        self.communication_channel = AlgCommunicationChannel(sim)
-        self.commander = agentsalg.AgentCommander(commander_start_pos[0], squad_name + " Commander", self, sim, self.communication_channel)
-        recons = [agentsalg.AgentRecon(recons_start_pos[i], squad_name + " Recon" + str(i), self, sim, self.communication_channel) for i in range(len(recons_start_pos))]
-        assaults = [agentsalg.AgentAssault(assault_start_pos[i], squad_name + " Assault" + str(i), self, sim, self.communication_channel) for i in range(len(assault_start_pos))]
-        medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim, self.communication_channel) for i in range(len(medic_start_pos))]
-        engineers = [agentsalg.AgentEngineer(engineer_start_pos[i], squad_name + " Engineer" + str(i), self, sim, self.communication_channel) for i in range(len(engineer_start_pos))]
+        self.communication_channel = None
+        self.map = sim.map
+        self.commander = agentsalg.AgentCommander(commander_start_pos[0], squad_name + " Commander", self, sim)
+        recons = [agentsalg.AgentRecon(recons_start_pos[i], squad_name + " Recon" + str(i), self, sim) for i in range(len(recons_start_pos))]
+        assaults = [agentsalg.AgentAssault(assault_start_pos[i], squad_name + " Assault" + str(i), self, sim) for i in range(len(assault_start_pos))]
+        medics = [agentsalg.AgentMedic(medic_start_pos[i], squad_name + " Medic" + str(i), self, sim) for i in range(len(medic_start_pos))]
+        engineers = [agentsalg.AgentEngineer(engineer_start_pos[i], squad_name + " Engineer" + str(i), self, sim) for i in range(len(engineer_start_pos))]
         self.agents = recons + assaults + medics + engineers + [self.commander]
