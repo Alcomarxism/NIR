@@ -404,12 +404,20 @@ class AgentMedic(AgentFSMBase):
         self.heal_agent_tool = action_tools.create_heal_agent_tool(self, self.squad)
 
     async def _handle_idle(self):
+        wounded = None
         for ag in self.squad.agents:
             if ag is not self and ag.hp < ag.max_hp:
                 dist = abs(ag.pos[0] - self.pos[0]) + abs(ag.pos[1] - self.pos[1])
                 if dist <= 1:
                     self.transition_to(STATE_HEALING, {"target": ag.pos})
                     return
+                if dist <= 3 and (wounded is None or dist < abs(wounded.pos[0] - self.pos[0]) + abs(wounded.pos[1] - self.pos[1])):
+                    wounded = ag
+        if wounded:
+            path = maptools.bfs_path(self.game_map.grid, self.pos, wounded.pos, self._get_blocked_cells())
+            if path:
+                self.transition_to(STATE_MOVING, {"target": wounded.pos})
+                return
         target = self.game_map.find_target()
         if target and self.pos != target:
             self.transition_to(STATE_MOVING, {"target": target})
@@ -479,8 +487,12 @@ class AgentEngineer(AgentFSMBase):
             nr, nc = r + dr, c + dc
             if not self.game_map.is_in_bounds(nr, nc):
                 continue
-            if self.game_map.get_cell(nr, nc) == "EMPTY":
+            cell = self.game_map.get_cell(nr, nc)
+            if cell == "EMPTY":
                 self.transition_to(STATE_BUILDING, {"action": "cover", "pos": (nr, nc)})
+                return
+            if cell == "DOOR":
+                self.transition_to(STATE_BUILDING, {"action": "door", "pos": (nr, nc)})
                 return
         target = self.game_map.find_target()
         if target and self.pos != target:

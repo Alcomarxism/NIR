@@ -73,9 +73,6 @@ class Field(GridBase):
                     return (i, j)
         return None
 
-    def get_target(self):
-        return self.find_target()
-
     def has_line_of_sight(self, r0, c0, r1, c1):
         from map import maptools
         return maptools.has_line_of_sight(self.grid, r0, c0, r1, c1)

@@ -34,10 +34,14 @@ class Squad():
         for a in self.agents:
             a.action_taken = False
 
-        next_agent = self.communication_channel.get_next_agent() if self.communication_channel is not None else None
-        if next_agent is not None and not next_agent.action_taken:
-            next_agent.action_taken = False
-            await next_agent.make_decision()
+        if self.communication_channel is not None:
+            while True:
+                next_agent = self.communication_channel.get_next_agent()
+                if next_agent is None:
+                    break
+                if not next_agent.action_taken:
+                    next_agent.action_taken = False
+                    await next_agent.make_decision()
 
         max_iterations = len(self.agents) * 5
         iteration = 0

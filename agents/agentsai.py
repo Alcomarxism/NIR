@@ -113,6 +113,12 @@ class AgentSolder(AgentBase):
             return self.heal_agent_tool
         if name == "give_order" and hasattr(self, "give_order_tool"):
             return self.give_order_tool
+        if name == "open_door" and hasattr(self, "open_door_tool"):
+            return self.open_door_tool
+        if name == "place_door" and hasattr(self, "place_door_tool"):
+            return self.place_door_tool
+        if name == "place_cover" and hasattr(self, "place_cover_tool"):
+            return self.place_cover_tool
         return None
 
     def _build_current_human_msg(self) -> HumanMessage:

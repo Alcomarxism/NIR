@@ -1,14 +1,11 @@
-import os
 import squad
 from map.field import Field
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_ollama import ChatOllama
 
-API_KEY = os.environ.get("GOOGLE_API_KEY", "")
-
-LLM_RED = LLM_BLUE = ChatGoogleGenerativeAI(
-            model="gemini-3.5-flash-lite",
-            api_key=API_KEY,
-        )
+LLM_RED = LLM_BLUE = ChatOllama(
+    model="llama3.2:3b",
+    temperature=0.7,
+)
 MAX_CONTEXT_RED = 2
 MAX_CONTEXT_BLUE = 3
 
