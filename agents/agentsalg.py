@@ -25,7 +25,6 @@ class AgentFSMBase:
         self.move_range = move_range
         self.shoot_max_radius = shoot_max_radius
         self.action_taken = False
-        self.retreated = False
 
         self.state = STATE_IDLE
         self.state_data = {}
@@ -254,7 +253,7 @@ class AgentCommander(AgentFSMBase):
 
 class AgentRecon(AgentFSMBase):
     def __init__(self, pos, name, squad, sim):
-        super().__init__(pos, name, squad, sim, "Recon", 1, 4, 2)
+        super().__init__(pos, name, squad, sim, "Recon", 1, 4, 3)
 
     async def _handle_idle(self):
         enemies = self.get_enemies_in_radius()
@@ -319,7 +318,7 @@ class AgentRecon(AgentFSMBase):
 
 class AgentAssault(AgentFSMBase):
     def __init__(self, pos, name, squad, sim):
-        super().__init__(pos, name, squad, sim, "Assault", 3, 4, 1)
+        super().__init__(pos, name, squad, sim, "Assault", 4, 4, 1)
 
     async def _handle_idle(self):
         enemies = self.get_enemies_in_radius()

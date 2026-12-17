@@ -20,9 +20,9 @@ class MetricsCollectorBase:
         self.map_pr = 0
         self.true_response = 0
         self.false_response = 0
-        self.target_hold_steps = 0
-        self.cover_contacts = 0
         self.useless_steps = 0
+        self.cover_contacts = 0
+        self.commander_target_hold_steps = 0
 
     def update_map_pr(self):
         dsc = 0
@@ -41,15 +41,17 @@ class MetricsCollectorBase:
         self.update_map_pr()
         self.num_steps += 1
 
-    def record_target_hold(self, is_holding):
-        if is_holding:
-            self.target_hold_steps += 1
-
     def record_cover_contact(self):
         self.cover_contacts += 1
 
     def record_useless_step(self):
         self.useless_steps += 1
+
+    def record_commander_target_hold(self, is_holding):
+        if is_holding:
+            self.commander_target_hold_steps += 1
+        else:
+            self.commander_target_hold_steps = 0
 
     def get_text_metrics(self):
         tm = []
@@ -61,9 +63,9 @@ class MetricsCollectorBase:
         tm.append("Процент успешно выполненных приказов: %.2f%%" % (0 if self.true_orders + self.false_orders == 0 else self.true_orders / (self.true_orders + self.false_orders) * 100))
         tm.append("Процент успешного лечения: %.2f%%" % (0 if self.true_heal + self.false_heal == 0 else self.true_heal / (self.true_heal + self.false_heal) * 100))
         tm.append("Процент исследованной карты: %.2f%%" % (self.map_pr * 100))
-        tm.append("Шагов под контролем цели: %i" % self.target_hold_steps)
-        tm.append("Контактов с укрытием (COVER): %i" % self.cover_contacts)
         tm.append("Бесполезных шагов: %i" % self.useless_steps)
+        tm.append("Контактов с укрытием (COVER): %i" % self.cover_contacts)
+        tm.append("Шаги командира на цели: %i" % self.commander_target_hold_steps)
         survivors = [ag for ag in self.squad.agents if ag.hp > 0]
         avg_hp = sum(ag.hp for ag in survivors) / len(survivors) if survivors else 0
         tm.append("Средний HP выживших: %.2f" % avg_hp)

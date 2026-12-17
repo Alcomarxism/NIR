@@ -30,19 +30,6 @@ def get_frontier(mp):
                     frontier.append((i, j))
     return frontier
 
-def get_enemies_in_radius(mp, pos, radius=None):
-    enemies = []
-    r, c = pos
-    if radius is None:
-        radius = max(len(mp), len(mp[0]))
-    for dr in range(-radius, radius + 1):
-        for dc in range(-radius, radius + 1):
-            nr, nc = r + dr, c + dc
-            if 0 <= nr < len(mp) and 0 <= nc < len(mp):
-                if mp[nr][nc] == 'ENEMY':
-                    enemies.append((nr, nc))
-    return enemies
-
 def get_target(mp):
     for i in range(len(mp)):
         for j in range(len(mp)):
@@ -66,7 +53,6 @@ def find_dangerous_cells(mp, pos, radius=None):
     r, c = pos
     if radius is None:
         radius = max(len(mp), len(mp[0]))
-    enemy_positions = get_enemies_in_radius(mp, pos, radius)
     dangerous = {}
     for dr in range(-radius, radius + 1):
         for dc in range(-radius, radius + 1):
@@ -75,12 +61,7 @@ def find_dangerous_cells(mp, pos, radius=None):
                 cell_type = mp[nr][nc]
                 if cell_type == "WALL" or cell_type == "?":
                     continue
-                dg = 0
-                for er, ec in enemy_positions:
-                    if has_line_of_sight(mp, nr, nc, er, ec):
-                        dist = abs(nr - er) + abs(nc - ec)
-                        dg += 1 / (dist + 1)
-                dangerous[f"[{nr},{nc}]"] = dg
+                dangerous[f"[{nr},{nc}]"] = 0
     return dangerous
 
 def bfs_path(map, start, target, blocked=None):

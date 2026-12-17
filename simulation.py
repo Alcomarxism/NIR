@@ -3,11 +3,11 @@ from map.field import Field
 from langchain_ollama import ChatOllama
 
 LLM_RED = LLM_BLUE = ChatOllama(
-    model="llama3.2:3b",
-    temperature=0.7,
+    model="gemma4:31b",
+    temperature=1,
 )
 MAX_CONTEXT_RED = 2
-MAX_CONTEXT_BLUE = 3
+MAX_CONTEXT_BLUE = 2
 
 class Simulation():
     def __init__(self):
@@ -28,6 +28,8 @@ class Simulation():
     async def run_async_simulation(self):
         try:
             for step_num in range(1, 50):  
-                    await self.step(step_num)
+                if self.is_finished:
+                    break
+                await self.step(step_num)
         finally:
             self.is_finished = True

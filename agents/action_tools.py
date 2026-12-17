@@ -38,7 +38,7 @@ def create_wait_tool(agent):
         Инструмент для пропуска хода.
         Агент не выполняет никаких действий и ход передаётся дальше.
         """
-        agent.action_taken = True
+        agent.action_taken_env = True
         agent.squad.metrics_collector.record_useless_step()
         return "Ход пропущен."
     return wait

@@ -32,15 +32,17 @@ class Squad():
         self.expire_markers(getattr(self.sim, "step_num", 0))
 
         for a in self.agents:
-            a.action_taken = False
+            a.action_taken_env = False
+            a.action_taken_comm = False
 
         if self.communication_channel is not None:
             while True:
                 next_agent = self.communication_channel.get_next_agent()
                 if next_agent is None:
                     break
-                if not next_agent.action_taken:
-                    next_agent.action_taken = False
+                if not next_agent.action_taken_env and not next_agent.action_taken_comm:
+                    next_agent.action_taken_env = False
+                    next_agent.action_taken_comm = False
                     await next_agent.make_decision()
 
         max_iterations = len(self.agents) * 5
@@ -49,7 +51,7 @@ class Squad():
             iteration += 1
             all_done = True
             for a in list(self.agents):
-                if not a.action_taken:
+                if not a.action_taken_env and not a.action_taken_comm:
                     all_done = False
                     await a.make_decision()
             if all_done:
@@ -58,11 +60,16 @@ class Squad():
         self.metrics_collector.end_step()
 
         target = self.map.get_target()
-        if target is not None:
-            for ag in self.agents:
-                if ag.pos == target:
-                    self.metrics_collector.record_target_hold(True)
-                    break
+        commander = getattr(self, "commander", None)
+        if commander is not None and target is not None:
+            if commander.pos == target and commander.hp > 0:
+                self.metrics_collector.record_commander_target_hold(True)
+                if self.metrics_collector.commander_target_hold_steps >= 5:
+                    self.sim.is_finished = True
+            else:
+                self.metrics_collector.record_commander_target_hold(False)
+        if commander is not None and commander.hp <= 0:
+            self.sim.is_finished = True
 
     def kill_agent(self, name):
         agent_to_remove = None

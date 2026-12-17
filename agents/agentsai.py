@@ -41,7 +41,10 @@ class AgentBase():
         self.metrics_collector.record_tokens(info)
 
     async def make_decision(self):
-        if self.action_taken:
+        self.action_taken_env = False
+        self.action_taken_comm = False
+        self.messages_sent_this_step = 0
+        if self.action_taken_env or self.action_taken_comm:
             return
         current_human_msg = self._build_current_human_msg()
         messages = self._build_messages(current_human_msg)
@@ -67,12 +70,15 @@ class AgentBase():
                 for tool_call in response.tool_calls:
                     tool = self._get_tool(tool_call["name"])
                     if tool is None:
-                        tool_result = f"Неизвестный инструмент: {tool_call['name']}"
+                        tool_result = f"Неизвестный инструмент или лимит исчерпан: {tool_call['name']}"
                     else:
                         tool_result = tool.invoke(tool_call["args"])
+                        if tool_call["name"] in ("send_message", "send_message_broadcast", "give_order"):
+                            self.action_taken_comm = True
+                            self.messages_sent_this_step += 1
+                        else:
+                            self.action_taken_env = True
                     self.chat_history.add_message(ToolMessage(content=str(tool_result), tool_call_id=tool_call["id"]))
-                    if tool_call["name"] in ("move_to_cell", "shoot_enemy", "heal_agent", "open_door", "send_message", "send_message_broadcast", "wait", "give_order", "place_door", "place_cover"):
-                        self.action_taken = True
             self.metrics_collector.true_response += 1
         except Exception as e:
             print(f"Ошибка выполнения инструментов: {e}")
@@ -94,30 +100,53 @@ class AgentSolder(AgentBase):
         self.order = "Нет приказа"
         self.channel = channel
         self.move_range = move_range
-        self.action_taken = False
+        self.action_taken_env = False
+        self.action_taken_comm = False
+        self.messages_sent_this_step = 0
+        self.max_messages_per_step = 5 if agent_class == "Commander" else 1
         llm = llm.bind_tools(tools)
         super().__init__(llm, max_context, squad.metrics_collector, prompt, max_messages_multiplier=max_messages_multiplier)
 
     def _get_tool(self, name: str):
         if name == "move_to_cell":
+            if self.action_taken_env:
+                return None
             return self.move_tool
         if name == "send_message":
+            if self.action_taken_comm or self.messages_sent_this_step >= self.max_messages_per_step:
+                return None
             return self.send_message
         if name == "send_message_broadcast":
+            if self.action_taken_comm or self.messages_sent_this_step >= self.max_messages_per_step:
+                return None
             return self.send_message_broadcast
         if name == "wait":
+            if self.action_taken_env:
+                return None
             return self.wait_tool
         if name == "shoot_enemy" and hasattr(self, "shoot_enemy"):
+            if self.action_taken_env:
+                return None
             return self.shoot_enemy
         if name == "heal_agent" and hasattr(self, "heal_agent_tool"):
+            if self.action_taken_env:
+                return None
             return self.heal_agent_tool
         if name == "give_order" and hasattr(self, "give_order_tool"):
+            if self.action_taken_comm or self.messages_sent_this_step >= self.max_messages_per_step:
+                return None
             return self.give_order_tool
         if name == "open_door" and hasattr(self, "open_door_tool"):
+            if self.action_taken_env:
+                return None
             return self.open_door_tool
         if name == "place_door" and hasattr(self, "place_door_tool"):
+            if self.action_taken_env:
+                return None
             return self.place_door_tool
         if name == "place_cover" and hasattr(self, "place_cover_tool"):
+            if self.action_taken_env:
+                return None
             return self.place_cover_tool
         return None
 
@@ -162,8 +191,8 @@ class AgentCommander(AgentSolder):
 - ENEMY - вражеский агент.
 
 В твоем распоряжении 4 класса агентов:
-- Recon (разведчик) - может пройти до 2 клеток за ход, исследует карту, отступает при встрече с врагом.
-- Assault (штурмовик) - ходит на 1 клетку за ход, стреляет по врагам на расстоянии до 3 клеток.
+- Recon (разведчик) - может пройти до 3 клеток за ход, исследует карту, отступает при встрече с врагом.
+- Assault (штурмовик) - ходит на 1 клетку за ход, стреляет по врагам на расстоянии до 4 клеток.
 - Medic (медик) - ходит на 1 клетку за ход, лечит союзников с HP < {max_hp} на расстоянии 1 клетки.
 - Commander (ты) - ходит на 1 клетку за ход, координирует отряд.
 
@@ -225,7 +254,7 @@ class AgentCommander(AgentSolder):
 class AgentRecon(AgentSolder):
     def __init__(self, llm, max_context, pos, name, squad, sim, channel):
         self.max_hp = 4
-        self.move_range = 2
+        self.move_range = 3
         self.move_tool = action_tools.create_move_tool(self, squad, sim.map, self.move_range)
         self.send_message = action_tools.create_send_message_tool(self, squad, channel)
         self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
@@ -234,7 +263,7 @@ class AgentRecon(AgentSolder):
         prompt = PromptTemplate(
             template="""
             Ты - разведчик в лабиринте.
-            За один ход ты можешь переместиться на расстояние до 2 клеток по манхэттенскому расстоянию (не сквозь стены и закрытые двери), используя инструмент `move_to_cell`.
+            За один ход ты можешь переместиться на расстояние до 3 клеток по манхэттенскому расстоянию (не сквозь стены и закрытые двери), используя инструмент `move_to_cell`.
             Если на пути встречается закрытая дверь, ты можешь открыть её инструментом `open_door`, находясь на расстоянии 1 клетки.
 
             Типы клеток:
@@ -263,7 +292,7 @@ class AgentRecon(AgentSolder):
 
             """,
         )
-        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", self.max_hp, 2, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.open_door_tool])
+        super().__init__(llm, max_context, pos, name, squad, sim, prompt, "Recon", self.max_hp, self.move_range, channel, tools=[self.move_tool, self.send_message, self.send_message_broadcast, self.wait_tool, self.open_door_tool])
 
 
 class AgentAssault(AgentSolder):
@@ -273,7 +302,7 @@ class AgentAssault(AgentSolder):
         self.send_message = action_tools.create_send_message_tool(self, squad, channel)
         self.send_message_broadcast = action_tools.create_send_message_broadcast_tool(self, squad, channel)
         self.wait_tool = action_tools.create_wait_tool(self)
-        self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, squad.sim, 3)
+        self.shoot_enemy = action_tools.create_shoot_enemy_tool(self, squad, squad.sim, 4)
         self.open_door_tool = action_tools.create_open_door_tool(self, squad, sim.map)
         prompt = PromptTemplate(
             template="""
@@ -291,8 +320,8 @@ class AgentAssault(AgentSolder):
 
             Твои задачи:
             1. Выполнять сообщения командира, перемещаясь по указанным точкам.
-            2. Если ты видишь вражеского агента (ENEMY) в радиусе до 3 клеток и есть прямая линия видимости, устрани его с помощью инструмента `shoot_enemy(x, y)`.
-            3. Твой максимальный радиус стрельбы — 3 клетки по прямой.
+            2. Если ты видишь вражеского агента (ENEMY) в радиусе до 4 клеток и есть прямая линия видимости, устрани его с помощью инструмента `shoot_enemy(x, y)`.
+            3. Твой максимальный радиус стрельбы — 4 клетки по прямой.
             4. Старайся занимать укрытия (COVER) во время стрельбы и перемещения, чтобы получать двойную защиту от вражеского огня.
             5. После устранения врага или выполнения приказа всегда отправляй сообщение через `send_message` или `send_message_broadcast`.
             6. Если твой HP стал 2 или менее, немедленно отступи на безопасную клетку (с меньшим уровнем опасности, preferably на укрытие COVER) и жди further instructions. После отступления отправь сообщение.
